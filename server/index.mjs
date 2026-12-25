@@ -1,0 +1,233 @@
+import { createReadStream } from "node:fs";
+import { createServer } from "node:http";
+import { randomBytes } from "node:crypto";
+import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const dir = process.env.DATA_DIR || path.dirname(fileURLToPath(import.meta.url));
+const dataFile = path.join(dir, "data.json");
+const port = Number(process.env.PORT || 8787);
+const MAX_BODY = 8 * 1024 * 1024;
+
+function seed() {
+  return {
+    revision: 1,
+    people: [
+      { id: "u-alina", name: "Алина", email: "alina", role: "admin", password: "atelier", tone: "sky", title: "Администратор" },
+    ],
+    vaults: [],
+    types: [],
+    projects: [],
+    settings: {
+      theme: "light",
+      accent: "sky",
+      folderPattern: "{date}_{name}",
+      archivePath: "",
+      openOnCreate: true,
+      appPaths: { photoshop: "", premiere: "", aftereffects: "", blender: "", vscode: "" },
+      appEnabled: { photoshop: true, premiere: true, aftereffects: true, blender: true, vscode: true },
+      canvasPresets: [{ id: "ig", name: "Квадрат", width: 1080, height: 1080 }],
+      canvasPresetId: "ig",
+    },
+    log: [],
+  };
+}
+
+let db = seed();
+const tokens = new Map();
+
+function withoutEmbeddedCovers(projects) {
+  if (!Array.isArray(projects)) return [];
+  return projects.map((project) => {
+    if (project && typeof project.cover === "string" && project.cover.startsWith("data:")) {
+      return { ...project, cover: null, coverSource: null };
+    }
+    return project;
+  });
+}
+
+async function slimHugeFile() {
+  let info;
+  try {
+    info = await stat(dataFile);
+  } catch {
+    return;
+  }
+  if (info.size < 2 * 1024 * 1024) return;
+  const chunks = [];
+  for await (const chunk of createReadStream(dataFile)) chunks.push(chunk);
+  const raw = Buffer.concat(chunks).toString("utf8");
+  const slim = raw.replace(/"cover"\s*:\s*"data:[^"]*"/g, '"cover":null');
+  if (slim !== raw) await writeFile(dataFile, slim);
+}
+
+async function load() {
+  try {
+    await slimHugeFile();
+    db = JSON.parse(await readFile(dataFile, "utf8"));
+    const slim = withoutEmbeddedCovers(db.projects);
+    const dirty = JSON.stringify(slim) !== JSON.stringify(db.projects);
+    db.projects = slim;
+    if (!Array.isArray(db.log)) db.log = [];
+    if (dirty) await save();
+  } catch {
+    db = seed();
+    await save();
+  }
+}
+
+async function save() {
+  await mkdir(dir, { recursive: true });
+  db.projects = withoutEmbeddedCovers(db.projects);
+  await writeFile(dataFile, JSON.stringify(db));
+}
+
+function publicState() {
+  return {
+    revision: db.revision,
+    people: db.people.map(({ password, ...person }) => person),
+    vaults: db.vaults,
+    types: db.types,
+    projects: db.projects,
+    settings: db.settings,
+  };
+}
+
+function auth(req) {
+  const header = req.headers.authorization || "";
+  const token = header.startsWith("Bearer ") ? header.slice(7) : "";
+  return tokens.get(token) || null;
+}
+
+function send(res, status, body) {
+  res.writeHead(status, {
+    "content-type": "application/json; charset=utf-8",
+    "access-control-allow-origin": "*",
+    "access-control-allow-headers": "content-type, authorization",
+    "access-control-allow-methods": "GET, POST, PUT, OPTIONS",
+  });
+  res.end(JSON.stringify(body));
+}
+
+async function readJson(req) {
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > MAX_BODY) {
+      const error = new Error("Слишком большой запрос");
+      error.status = 413;
+      throw error;
+    }
+    chunks.push(chunk);
+  }
+  if (!chunks.length) return {};
+  return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+}
+
+const server = createServer(async (req, res) => {
+  try {
+    if (req.method === "OPTIONS") return send(res, 204, {});
+    const url = new URL(req.url || "/", "http://localhost");
+
+    if (req.method === "POST" && url.pathname === "/api/login") {
+      const body = await readJson(req);
+      const login = String(body.login || "").trim().toLowerCase();
+      const person = db.people.find((item) => item.email.toLowerCase() === login && item.password === body.password);
+      if (!person) return send(res, 401, { error: "Неверный логин или пароль" });
+      const token = randomBytes(24).toString("hex");
+      tokens.set(token, { id: person.id, role: person.role });
+      return send(res, 200, { token, user: { ...person, password: "" }, state: publicState() });
+    }
+
+    const user = auth(req);
+    if (!user) return send(res, 401, { error: "Нужен вход" });
+
+    if (req.method === "GET" && url.pathname === "/api/state") {
+      return send(res, 200, publicState());
+    }
+
+    if (req.method === "PUT" && url.pathname === "/api/state") {
+      const body = await readJson(req);
+      const nextPeople = Array.isArray(body.people) ? body.people : db.people;
+      db.people = nextPeople.map((person) => {
+        const prev = db.people.find((item) => item.id === person.id);
+        return { ...person, password: person.password || prev?.password || "atelier" };
+      });
+      if (user.role === "admin") {
+        db.vaults = body.vaults ?? db.vaults;
+        db.types = body.types ?? db.types;
+        db.settings = body.settings ?? db.settings;
+      }
+      db.projects = withoutEmbeddedCovers(body.projects ?? db.projects);
+      db.revision += 1;
+      await save();
+      return send(res, 200, publicState());
+    }
+
+    if (req.method === "POST" && url.pathname === "/api/sync") {
+      const body = await readJson(req);
+      const missed = changesSince(body.revision);
+      if (missed === null) return send(res, 200, { revision: db.revision, reset: true, state: publicState() });
+      const applied = [];
+      for (const op of Array.isArray(body.ops) ? body.ops.slice(0, 200) : []) {
+        const clean = applyOp(op, user);
+        if (clean) applied.push(clean);
+      }
+      if (applied.length) {
+        db.revision += 1;
+        if (!Array.isArray(db.log)) db.log = [];
+        db.log.push({ revision: db.revision, ops: applied });
+        if (db.log.length > 400) db.log = db.log.slice(-400);
+        await save();
+      }
+      return send(res, 200, { revision: db.revision, ops: missed });
+    }
+
+    send(res, 404, { error: "Не найдено" });
+  } catch (error) {
+    const status = error && error.status === 413 ? 413 : 500;
+    if (!res.headersSent) send(res, status, { error: status === 413 ? "Запрос слишком большой" : "Ошибка сервера" });
+  }
+});
+
+function changesSince(revision) {
+  const current = Number(revision) || 0;
+  if (current === db.revision) return [];
+  if (!Array.isArray(db.log) || db.log.length === 0) return null;
+  const oldest = db.log[0].revision;
+  if (current < oldest - 1) return null;
+  return db.log.filter((entry) => entry.revision > current).flatMap((entry) => entry.ops);
+}
+
+function applyOp(op, user) {
+  const buckets = ["people", "vaults", "types", "projects"];
+  if (!op || !buckets.includes(op.bucket) || (op.kind !== "put" && op.kind !== "del")) return null;
+  if (op.bucket === "types" && user.role !== "admin") return null;
+  const id = String(op.id || "");
+  if (!id) return null;
+  if (!Array.isArray(db[op.bucket])) db[op.bucket] = [];
+  if (op.kind === "del") {
+    db[op.bucket] = db[op.bucket].filter((item) => item && item.id !== id);
+    return { kind: "del", bucket: op.bucket, id };
+  }
+  let value = op.value && typeof op.value === "object" ? { ...op.value, id } : { id };
+  if (op.bucket === "projects") value = withoutEmbeddedCovers([value])[0];
+  if (op.bucket === "people") {
+    const prev = db.people.find((item) => item.id === id);
+    value.password = value.password || prev?.password || "atelier";
+  }
+  const index = db[op.bucket].findIndex((item) => item && item.id === id);
+  if (index >= 0) db[op.bucket][index] = value;
+  else db[op.bucket].push(value);
+  const clean = { ...value };
+  delete clean.password;
+  return { kind: "put", bucket: op.bucket, id, value: clean };
+}
+
+await load();
+server.listen(port, "0.0.0.0", () => {
+  console.log(`Менеджер ЦМ сервер: http://0.0.0.0:${port}`);
+  console.log("Вход: alina / atelier");
+});
