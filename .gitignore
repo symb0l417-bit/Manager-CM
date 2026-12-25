@@ -1,0 +1,15 @@
+node_modules/
+dist/
+dist-electron/
+.vercel/
+.tanstack/
+.grok/
+artifacts/
+attachments/
+screenshots/
+*.exe
+*.log
+.DS_Store
+server/data.json
+.env
+.env.*

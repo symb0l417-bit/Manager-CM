@@ -1,0 +1,26 @@
+appId: com.manager.cm
+productName: Менеджер ЦМ
+directories:
+  output: artifacts/electron-build
+files:
+  - electron/main.cjs
+  - electron/preload.cjs
+  - package.json
+  - "!**/node_modules/**"
+icon: public/icon.png
+extraResources:
+  - from: dist-electron
+    to: renderer
+  - from: public/icon.png
+    to: icon.png
+win:
+  target:
+    - portable
+    - nsis
+  icon: public/icon.png
+nsis:
+  oneClick: true
+  perMachine: false
+  artifactName: ManagerCM-Setup.${ext}
+portable:
+  artifactName: ManagerCM.exe
