@@ -29,6 +29,18 @@ type ElectronFs = {
     }>;
   }>;
   readImage?: (file: string) => Promise<{ ok: boolean; dataUrl?: string; error?: string }>;
+  coverSources?: (input: { root: string; folder: string }) => Promise<CoverSources>;
+  coverGrab?: (input: { root: string; folder: string; relative: string; kind: "video" | "psd" }) => Promise<{
+    ok: boolean;
+    dataUrl?: string;
+    error?: string;
+  }>;
+  autoCover?: (input: { root: string; folder: string }) => Promise<{
+    ok: boolean;
+    kind?: "image" | "video" | "psd" | "none";
+    dataUrl?: string;
+    error?: string;
+  }>;
   onMoveProgress?: (callback: (data: { percent: number; label: string }) => void) => () => void;
   getVersion?: () => Promise<string>;
   installUpdate?: (input: { url: string; token: string }) => Promise<{ ok: boolean; error?: string }>;
@@ -97,6 +109,38 @@ export async function readImageFile(file: string) {
   const api = electron();
   if (!api?.readImage) return { ok: false, error: "Чтение файла доступно в десктопной версии" };
   return api.readImage(file);
+}
+
+export type CoverSources = {
+  ok: boolean;
+  error?: string;
+  image: { relative: string; name: string } | null;
+  imageCount: number;
+  video: { relative: string; name: string } | null;
+  videoCount: number;
+  psd: { relative: string; name: string } | null;
+  psdCount: number;
+  ffmpeg: boolean;
+};
+
+export async function coverSources(root: string, folder: string): Promise<CoverSources> {
+  const api = electron();
+  if (!api?.coverSources) {
+    return { ok: false, error: "Источники обложки доступны в десктопной версии", image: null, imageCount: 0, video: null, videoCount: 0, psd: null, psdCount: 0, ffmpeg: false };
+  }
+  return api.coverSources({ root, folder });
+}
+
+export async function grabCover(root: string, folder: string, relative: string, kind: "video" | "psd") {
+  const api = electron();
+  if (!api?.coverGrab) return { ok: false, error: "Превью доступно в десктопной версии" };
+  return api.coverGrab({ root, folder, relative, kind });
+}
+
+export async function autoProjectCover(root: string, folder: string) {
+  const api = electron();
+  if (!api?.autoCover) return { ok: false as const, error: "Автообложка доступна в десктопной версии" };
+  return api.autoCover({ root, folder });
 }
 
 export function watchMoveProgress(callback: (data: { percent: number; label: string }) => void) {

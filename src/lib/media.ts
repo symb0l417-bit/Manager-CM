@@ -111,3 +111,20 @@ export function cropToJpeg(
   ctx.drawImage(source, rect.x, rect.y, width, height, (COVER_W - dw) / 2, (COVER_H - dh) / 2, dw, dh);
   return canvas.toDataURL("image/jpeg", 0.8);
 }
+
+export function paintNameCover(name: string, tone: Tone) {
+  const canvas = document.createElement("canvas");
+  canvas.width = COVER_W;
+  canvas.height = COVER_H;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) throw new Error("Холст недоступен");
+  paintFallback(ctx, tone);
+  ctx.fillStyle = "rgba(28, 25, 23, 0.72)";
+  ctx.fillRect(24, 210, 352, 66);
+  ctx.fillStyle = "#fffdf8";
+  ctx.font = "600 22px sans-serif";
+  const label = name.trim() || "Проект";
+  const text = label.length > 28 ? `${label.slice(0, 27)}…` : label;
+  ctx.fillText(text, 36, 250);
+  return canvas.toDataURL("image/jpeg", 0.82);
+}

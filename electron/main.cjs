@@ -4,6 +4,7 @@ const http = require("node:http");
 const fsSync = require("node:fs");
 const fs = require("node:fs/promises");
 const { spawn } = require("node:child_process");
+const cover = require("./cover.cjs");
 
 const isDev = process.env.ELECTRON_DEV === "1";
 
@@ -553,6 +554,36 @@ ipcMain.handle("ps:export", async (_event, program) => {
     await new Promise((resolve) => setTimeout(resolve, 400));
   }
   return { ok: false, error: "Photoshop не отдал кадр. Откройте документ и попробуйте снова." };
+});
+
+ipcMain.handle("fs:cover-sources", async (_event, input) => {
+  try {
+    const dir = safeJoin(String(input?.root || ""), String(input?.folder || ""));
+    return await cover.coverSources(dir);
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : "Не удалось прочитать папку" };
+  }
+});
+
+ipcMain.handle("fs:cover-grab", async (_event, input) => {
+  try {
+    const file = safeJoin(String(input?.root || ""), String(input?.folder || ""), String(input?.relative || ""));
+    const kind = String(input?.kind || "");
+    if (kind === "video") return cover.videoFrame(file);
+    if (kind === "psd") return cover.psdPreview(file);
+    return { ok: false, error: "Неизвестный источник" };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : "Не удалось сделать превью" };
+  }
+});
+
+ipcMain.handle("fs:auto-cover", async (_event, input) => {
+  try {
+    const dir = safeJoin(String(input?.root || ""), String(input?.folder || ""));
+    return await cover.autoCover(dir);
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : "Не удалось сделать превью" };
+  }
 });
 
 ipcMain.handle("fs:read-image", async (_event, file) => {

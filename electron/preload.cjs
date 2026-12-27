@@ -8,6 +8,9 @@ contextBridge.exposeInMainWorld("electronAPI", {
   exportPhotoshop: (program) => ipcRenderer.invoke("ps:export", program),
   exportFrame: (input) => ipcRenderer.invoke("app:export-frame", input),
   readImage: (file) => ipcRenderer.invoke("fs:read-image", file),
+  coverSources: (input) => ipcRenderer.invoke("fs:cover-sources", input),
+  coverGrab: (input) => ipcRenderer.invoke("fs:cover-grab", input),
+  autoCover: (input) => ipcRenderer.invoke("fs:auto-cover", input),
   onMoveProgress: (callback) => {
     const listener = (_event, data) => callback(data);
     ipcRenderer.on("fs:move-progress", listener);

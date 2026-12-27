@@ -18,7 +18,7 @@ import {
 } from "@/lib/format";
 import { getServerUrl, remoteLogin, removeCover, setServerUrl, setToken, syncChanges, uploadCover, type SyncOp } from "@/lib/remote";
 import { createSeed } from "@/lib/seed";
-import { copyVersion, materializeProject, moveFolder, openInApp, projectFiles, readImageFile, watchMoveProgress } from "@/lib/fs";
+import { copyVersion, materializeProject, moveFolder, openInApp, projectFiles, readImageFile, watchMoveProgress, autoProjectCover } from "@/lib/fs";
 import { fitCover } from "@/lib/media";
 import {
   defaultFilters,
@@ -989,10 +989,16 @@ export const useStudio = create<StudioState>()(
         get().pushToast(`Импортировано: ${created.length}`);
         void (async () => {
           for (const project of created) {
+            const home = get().vaults.find((item) => item.id === project.vaultId);
+            if (!home) continue;
+            const shot = await autoProjectCover(home.path, project.folderName);
+            if (shot.ok && shot.dataUrl) {
+              get().setCover(project.id, shot.dataUrl, "auto", true);
+              continue;
+            }
             const source = folders.find((folder) => folder.name === project.folderName);
             const image = source?.images?.[0];
-            const home = get().vaults.find((item) => item.id === project.vaultId);
-            if (!image || !home) continue;
+            if (!image) continue;
             const read = await readImageFile(filePath(home, project, image));
             if (read.ok && read.dataUrl) get().setCover(project.id, read.dataUrl, "auto", true);
           }

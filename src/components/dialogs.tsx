@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState, type PointerEvent } from "react";
-import { Aperture, Crop, Upload } from "lucide-react";
+import { useEffect, useRef, useState, type PointerEvent, type ReactNode } from "react";
+import { Aperture, Crop, FileImage, Film, Image as ImageIcon, Type, Upload } from "lucide-react";
 import {
   APP_META,
   applyPattern,
@@ -15,8 +15,8 @@ import {
   toneBg,
   workingCandidates,
 } from "@/lib/format";
-import { cropToJpeg, fitCover, loadImage, renderAutoExport } from "@/lib/media";
-import { checkRoot, exportAppFrame, openInApp, pickFile, pickRoot, scanProjects } from "@/lib/fs";
+import { cropToJpeg, fitCover, loadImage, paintNameCover, renderAutoExport } from "@/lib/media";
+import { checkRoot, coverSources, exportAppFrame, grabCover, openInApp, pickFile, pickRoot, readImageFile, scanProjects, type CoverSources } from "@/lib/fs";
 import { coverSrc } from "@/lib/remote";
 import { useSessionUser, useStudio } from "@/lib/store";
 import type { AppId, Person, StorageKind, Tone } from "@/lib/types";
@@ -232,17 +232,55 @@ function CreateForm({ vaultId }: { vaultId?: string }) {
 function PreviewForm({ projectId }: { projectId: string }) {
   const project = useStudio((state) => state.projects.find((item) => item.id === projectId));
   const type = useStudio((state) => state.types.find((item) => item.id === project?.typeId));
+  const vault = useStudio((state) => state.vaults.find((item) => item.id === project?.vaultId));
   const setModal = useStudio((state) => state.setModal);
   const setCover = useStudio((state) => state.setCover);
   const pushToast = useStudio((state) => state.pushToast);
   const inputRef = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
+  const [sources, setSources] = useState<CoverSources | null>(null);
+  const [checking, setChecking] = useState(true);
+
+  useEffect(() => {
+    if (!project || !vault?.path) {
+      setChecking(false);
+      setSources(null);
+      return;
+    }
+    let alive = true;
+    setChecking(true);
+    void coverSources(vault.path, project.folderName).then((result) => {
+      if (!alive) return;
+      setSources(result);
+      setChecking(false);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [project, vault]);
+
   if (!project || !type) return null;
   const meta = APP_META[type.appId as keyof typeof APP_META] ?? {
     label: settingsLabel(type.appId),
     exportable: exportKind(type.appId) !== "none",
     hint: "Кадр из программы или свой файл",
   };
+  const ready = !checking && sources?.ok;
+  const imageOff = !ready || !sources?.image;
+  const videoOff = !ready || !sources?.video || !sources.ffmpeg;
+  const psdOff = !ready || !sources?.psd;
+
+  function why(kind: "image" | "video" | "psd") {
+    if (checking) return "Проверяем папку…";
+    if (!sources?.ok) return sources?.error || "Папка недоступна";
+    if (kind === "image") return sources.image ? sources.image.name : "В папке нет изображений";
+    if (kind === "video") {
+      if (!sources.video) return "В папке нет видео";
+      if (!sources.ffmpeg) return "На компьютере нет ffmpeg";
+      return sources.video.name;
+    }
+    return sources.psd ? sources.psd.name : "В папке нет PSD";
+  }
 
   async function onFile(file?: File) {
     if (!file) return;
@@ -258,6 +296,37 @@ function PreviewForm({ projectId }: { projectId: string }) {
       setModal({ kind: "crop", projectId, src });
     } catch (error) {
       pushToast(error instanceof Error ? error.message : "Не удалось загрузить");
+    }
+  }
+
+  async function applyData(dataUrl: string) {
+    setBusy(true);
+    try {
+      setCover(projectId, await fitCover(dataUrl), "auto");
+    } catch (error) {
+      pushToast(error instanceof Error ? error.message : "Не удалось сохранить обложку");
+      setBusy(false);
+    }
+  }
+
+  async function applyDisk(kind: "image" | "video" | "psd") {
+    if (!project || !vault || !sources) return;
+    const item = kind === "image" ? sources.image : kind === "video" ? sources.video : sources.psd;
+    if (!item) return;
+    setBusy(true);
+    try {
+      if (kind === "image") {
+        const read = await readImageFile(filePath(vault, project, item.relative));
+        if (!read.ok || !read.dataUrl) throw new Error(read.error || "Не удалось прочитать изображение");
+        setCover(projectId, await fitCover(read.dataUrl), "auto");
+        return;
+      }
+      const grabbed = await grabCover(vault.path, project.folderName, item.relative, kind);
+      if (!grabbed.ok || !grabbed.dataUrl) throw new Error(grabbed.error || "Не удалось сделать превью");
+      setCover(projectId, await fitCover(grabbed.dataUrl), "auto");
+    } catch (error) {
+      pushToast(error instanceof Error ? error.message : "Не удалось сделать превью");
+      setBusy(false);
     }
   }
 
@@ -299,15 +368,40 @@ function PreviewForm({ projectId }: { projectId: string }) {
           void onFile(event.dataTransfer.files?.[0]);
         }}
       >
+        <CoverChoice
+          icon={<ImageIcon className="mt-0.5 size-5 text-sky" strokeWidth={1.75} />}
+          title="Картинка из папки"
+          text={why("image")}
+          disabled={imageOff || busy}
+          onClick={() => void applyDisk("image")}
+        />
+        <CoverChoice
+          icon={<Film className="mt-0.5 size-5 text-sky" strokeWidth={1.75} />}
+          title="Кадр из видео"
+          text={why("video")}
+          disabled={videoOff || busy}
+          onClick={() => void applyDisk("video")}
+        />
+        <CoverChoice
+          icon={<FileImage className="mt-0.5 size-5 text-lilac" strokeWidth={1.75} />}
+          title="Превью из PSD"
+          text={why("psd")}
+          disabled={psdOff || busy}
+          onClick={() => void applyDisk("psd")}
+        />
+        <CoverChoice
+          icon={<Type className="mt-0.5 size-5 text-mint" strokeWidth={1.75} />}
+          title="Обложка с названием"
+          text="Рисунок без исходных файлов"
+          disabled={busy}
+          onClick={() => applyData(paintNameCover(project.name, type.tone))}
+        />
         <section className="rounded-2xl border border-line p-4">
           <div className="flex items-start gap-3">
             <Aperture className="mt-0.5 size-5 text-sky" strokeWidth={1.75} />
             <div>
               <h3 className="font-semibold">Экспорт из {meta.label}</h3>
               <p className="mt-1 text-sm text-pretty text-muted">{meta.hint}</p>
-              <p className="mt-1 text-xs text-pretty text-muted">
-                Здесь кадр собирается локально. Настольное приложение снимет его из самой программы.
-              </p>
             </div>
           </div>
           <Button className="mt-3" disabled={!meta.exportable || busy} onClick={() => void onAuto()}>
@@ -322,7 +416,7 @@ function PreviewForm({ projectId }: { projectId: string }) {
               <p className="mt-1 text-sm text-muted">Выделите фрагмент кадра и сохраните его как превью.</p>
             </div>
           </div>
-          <Button className="mt-3" variant="soft" onClick={() => setModal({ kind: "capture", projectId })}>
+          <Button className="mt-3" variant="soft" disabled={busy} onClick={() => setModal({ kind: "capture", projectId })}>
             Выделить область
           </Button>
         </section>
@@ -341,17 +435,46 @@ function PreviewForm({ projectId }: { projectId: string }) {
             className="sr-only"
             onChange={(event) => void onFile(event.target.files?.[0])}
           />
-          <Button className="mt-3" variant="soft" onClick={() => inputRef.current?.click()}>
+          <Button className="mt-3" variant="soft" disabled={busy} onClick={() => inputRef.current?.click()}>
             Выбрать файл
           </Button>
         </section>
         {project.cover && (
-          <Button variant="danger" onClick={() => setCover(projectId, null, null)}>
+          <Button variant="danger" disabled={busy} onClick={() => setCover(projectId, null, null)}>
             Удалить обложку
           </Button>
         )}
       </div>
     </ModalFrame>
+  );
+}
+
+function CoverChoice({
+  icon,
+  title,
+  text,
+  disabled,
+  onClick,
+}: {
+  icon: ReactNode;
+  title: string;
+  text: string;
+  disabled: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <section className={`rounded-2xl border border-line p-4 ${disabled ? "opacity-50" : ""}`}>
+      <div className="flex items-start gap-3">
+        {icon}
+        <div>
+          <h3 className="font-semibold">{title}</h3>
+          <p className="path mt-1 text-sm text-muted">{text}</p>
+        </div>
+      </div>
+      <Button className="mt-3" variant="soft" disabled={disabled} onClick={onClick}>
+        Использовать
+      </Button>
+    </section>
   );
 }
 
