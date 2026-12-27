@@ -1,0 +1,435 @@
+import { format, isThisMonth, isThisWeek } from "date-fns";
+import { ru } from "date-fns/locale/ru";
+import type {
+  AppId,
+  Filters,
+  Person,
+  Project,
+  ProjectType,
+  Status,
+  StorageKind,
+  Tone,
+  Vault,
+} from "@/lib/types";
+
+export const STORAGE_TYPE_ID = "t-storage";
+
+export const TONES: Tone[] = ["sky", "lilac", "peach", "mint"];
+
+export function typeLabel(type?: { id: string; name: string; appId: AppId } | null) {
+  if (!type) return "Проект";
+  if (type.id === STORAGE_TYPE_ID) return "Хранилище";
+  return APP_META[type.appId].label;
+}
+
+export const STATUS_META: { id: Status; label: string; tone: Tone | "neutral" }[] = [
+  { id: "draft", label: "Черновик", tone: "neutral" },
+  { id: "progress", label: "В работе", tone: "sky" },
+  { id: "review", label: "На проверке", tone: "lilac" },
+  { id: "done", label: "Готово", tone: "mint" },
+];
+
+export const KIND_LABEL: Record<StorageKind, string> = {
+  personal: "Личное",
+  shared: "Общее",
+  archive: "Архив",
+};
+
+export const APP_META: Record<
+  AppId,
+  { label: string; exportable: boolean; hint: string; ext: string }
+> = {
+  photoshop: {
+    label: "Photoshop",
+    exportable: true,
+    hint: "Текущий документ через ExtendScript или UXP",
+    ext: ".psd",
+  },
+  premiere: {
+    label: "Premiere Pro",
+    exportable: true,
+    hint: "Текущий кадр таймлайна",
+    ext: ".prproj",
+  },
+  aftereffects: {
+    label: "After Effects",
+    exportable: true,
+    hint: "Один кадр активной композиции",
+    ext: ".aep",
+  },
+  blender: {
+    label: "Blender",
+    exportable: true,
+    hint: "Текущий кадр через Python API",
+    ext: ".blend",
+  },
+  vscode: {
+    label: "VS Code",
+    exportable: false,
+    hint: "Для кода остаётся снимок области или свой файл",
+    ext: ".md",
+  },
+};
+
+export const NAME_TOKENS = [
+  { token: "{date}", hint: "дата" },
+  { token: "{name}", hint: "название" },
+  { token: "{assignee}", hint: "исполнитель" },
+  { token: "{type}", hint: "тип" },
+  { token: "{yyyy}", hint: "год" },
+  { token: "{mm}", hint: "месяц" },
+  { token: "{dd}", hint: "день" },
+];
+
+export const toneBg: Record<Tone, string> = {
+  sky: "bg-sky-soft",
+  lilac: "bg-lilac-soft",
+  peach: "bg-peach-soft",
+  mint: "bg-mint-soft",
+};
+export const toneFill: Record<Tone, string> = {
+  sky: "bg-sky",
+  lilac: "bg-lilac",
+  peach: "bg-peach",
+  mint: "bg-mint",
+};
+
+export function statusLabel(status: Status | "archived") {
+  if (status === "archived") return "Архив";
+  return STATUS_META.find((item) => item.id === status)?.label ?? status;
+}
+
+export function statusClass(status: Status) {
+  const tone = STATUS_META.find((item) => item.id === status)?.tone;
+  if (!tone || tone === "neutral") return "bg-surface-2 text-ink";
+  return `${toneBg[tone]} text-ink`;
+}
+
+export function initials(name: string) {
+  const parts = name.trim().split(/\s+/);
+  return ((parts[0]?.[0] ?? "") + (parts[1]?.[0] ?? "")).toLocaleUpperCase("ru");
+}
+
+export function firstName(name: string) {
+  return name.trim().split(/\s+/)[0] ?? name;
+}
+
+export function hello(name: string) {
+  const hour = new Date().getHours();
+  const greet = hour < 12 ? "Доброе утро" : hour < 18 ? "Добрый день" : "Добрый вечер";
+  return `${greet}, ${firstName(name)}`;
+}
+
+export function todayLabel() {
+  const text = format(new Date(), "EEEE, d MMMM", { locale: ru });
+  return text.charAt(0).toLocaleUpperCase("ru") + text.slice(1);
+}
+
+export function formatDay(iso: string) {
+  return format(new Date(iso), "d MMM yyyy", { locale: ru });
+}
+
+export function formatSmart(iso: string) {
+  const date = new Date(iso);
+  const start = new Date();
+  start.setHours(0, 0, 0, 0);
+  const day = new Date(date);
+  day.setHours(0, 0, 0, 0);
+  const diff = Math.round((start.getTime() - day.getTime()) / 86400000);
+  if (diff === 0) return "сегодня";
+  if (diff === 1) return "вчера";
+  return format(date, "d MMM", { locale: ru });
+}
+
+export function safeSegment(raw: string) {
+  const cleaned = raw
+    .replace(/\0/g, "")
+    .replace(/[\\/:*?"<>|]/g, "")
+    .replace(/\.\./g, "")
+    .trim()
+    .replace(/\s+/g, "_")
+    .replace(/_+/g, "_")
+    .replace(/^_|_$/g, "")
+    .slice(0, 80);
+  return cleaned || "project";
+}
+
+export function normalizeVaultPath(input: string) {
+  const raw = input.trim();
+  if (!raw) throw new Error("Выберите папку в проводнике");
+  if (raw.includes("\0")) throw new Error("В пути есть недопустимый символ");
+  const unix = raw.replace(/\\/g, "/");
+  if (/(^|\/)\.\.(\/|$)/.test(unix)) throw new Error("Путь не может содержать ..");
+  const windows = /^[A-Za-z]:\//.test(unix);
+  if (windows) {
+    const drive = unix.slice(0, 2).toUpperCase();
+    const rest = unix.slice(2).replace(/\/+/g, "/").replace(/\/$/, "");
+    return `${drive}${rest || "\\"}`.replaceAll("/", "\\");
+  }
+  if (unix.startsWith("//")) {
+    return `\\\\${unix.slice(2).replace(/\/+/g, "/").replace(/\/$/, "").replaceAll("/", "\\")}`;
+  }
+  const cleaned = unix.replace(/\/+/g, "/").replace(/\/$/, "").replace(/^\/+/, "");
+  if (!cleaned) throw new Error("Укажите папку");
+  return cleaned.replaceAll("/", "\\");
+}
+
+function pathSep() {
+  return "\\";
+}
+
+export function joinVirtual(root: string, ...parts: string[]) {
+  const base = normalizeVaultPath(root);
+  const extra = parts.filter(Boolean).map((part) => safeSegment(part));
+  return [base, ...extra].join(pathSep());
+}
+
+export function normalizeRoot(input: string) {
+  return normalizeVaultPath(input);
+}
+
+export function safeJoin(root: string, ...parts: string[]) {
+  try {
+    return joinVirtual(root, ...parts);
+  } catch {
+    const sep = pathSep();
+    return [root, ...parts.filter(Boolean)].join(sep);
+  }
+}
+
+export function filePath(vault: Vault, project: Project, file: string) {
+  const parts = [project.folderName, ...file.split(/[\\/]/)].filter(Boolean);
+  for (const part of parts) {
+    if (part === "." || part === ".." || part.includes("\0")) {
+      throw new Error("Некорректный путь файла");
+    }
+  }
+  return [normalizeVaultPath(vault.path), ...parts].join("\\");
+}
+
+export function latestProjectFile(project: Project, fallback: string) {
+  if (project.workingFile) return project.workingFile;
+  const latest = project.versions[0];
+  return latest?.files?.[0] || project.files[0] || fallback;
+}
+
+export function namingVars(input: {
+  name: string;
+  typeName: string;
+  assignee: string;
+  when?: Date;
+  nn?: string;
+}) {
+  const when = input.when ?? new Date();
+  const yyyy = String(when.getFullYear());
+  const mm = String(when.getMonth() + 1).padStart(2, "0");
+  const dd = String(when.getDate()).padStart(2, "0");
+  return {
+    date: `${yyyy}-${mm}-${dd}`,
+    yyyy,
+    mm,
+    dd,
+    name: input.name.trim() || "проект",
+    assignee: input.assignee.trim() || "studio",
+    type: input.typeName.trim() || "проект",
+    nn: input.nn ?? "01",
+    n: String(Number(input.nn ?? "1")),
+  };
+}
+
+export function applyPattern(pattern: string, vars: Record<string, string>) {
+  let out = pattern.trim() || "{date}_{name}";
+  for (const [key, value] of Object.entries(vars)) {
+    out = out.replaceAll(`{${key}}`, value);
+  }
+  return safeSegment(out);
+}
+
+export function assigneeToken(people: Person[], ids: string[]) {
+  const person = people.find((item) => item.id === ids[0]);
+  if (!person) return "studio";
+  const parts = person.name.trim().split(/\s+/);
+  return parts[parts.length - 1] || person.name;
+}
+
+export function templateFileName(templateFile: string, projectName: string) {
+  const ext = templateFile.match(/(\.[A-Za-z0-9]+)$/)?.[1] ?? "";
+  return `${safeSegment(projectName)}${ext}`;
+}
+
+export function uniqueFolder(existing: string[], base: string) {
+  if (!existing.includes(base)) return base;
+  let index = 2;
+  while (existing.includes(`${base}-${index}`)) index += 1;
+  return `${base}-${index}`;
+}
+
+export const ACCENTS = [
+  { id: "sky", label: "Голубой", hex: "#5e97c8" },
+  { id: "lilac", label: "Сиреневый", hex: "#a78bc4" },
+  { id: "peach", label: "Персиковый", hex: "#e09a72" },
+  { id: "mint", label: "Мятный", hex: "#6eae96" },
+  { id: "rose", label: "Роза", hex: "#d46a8a" },
+  { id: "amber", label: "Янтарь", hex: "#d4a04a" },
+  { id: "indigo", label: "Индиго", hex: "#6a7fd4" },
+  { id: "teal", label: "Бирюза", hex: "#4aa8a0" },
+];
+
+function hexToHsl(hex: string) {
+  const value = hex.replace("#", "");
+  const r = parseInt(value.slice(0, 2), 16) / 255;
+  const g = parseInt(value.slice(2, 4), 16) / 255;
+  const b = parseInt(value.slice(4, 6), 16) / 255;
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const l = (max + min) / 2;
+  if (max === min) return { h: 0, s: 0, l };
+  const d = max - min;
+  const s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+  let h = 0;
+  if (max === r) h = (g - b) / d + (g < b ? 6 : 0);
+  else if (max === g) h = (b - r) / d + 2;
+  else h = (r - g) / d + 4;
+  return { h: h * 60, s, l };
+}
+
+function hsl(h: number, s: number, l: number) {
+  return `hsl(${Math.round((h + 360) % 360)} ${Math.round(s * 100)}% ${Math.round(l * 100)}%)`;
+}
+
+export function accentHex(accent: string, custom?: string) {
+  if (accent === "custom" && custom) return custom;
+  return ACCENTS.find((item) => item.id === accent)?.hex ?? ACCENTS[0].hex;
+}
+
+export function applyAccent(accent: string, custom: string | undefined, dark: boolean) {
+  const root = document.documentElement;
+  const { h, s } = hexToHsl(accentHex(accent, custom));
+  const sat = Math.min(0.62, Math.max(0.22, s));
+  root.style.setProperty("--bg", hsl(h, sat * 0.12, dark ? 0.08 : 0.95));
+  root.style.setProperty("--surface", hsl(h, sat * 0.06, dark ? 0.12 : 0.99));
+  root.style.setProperty("--surface-2", hsl(h, sat * 0.1, dark ? 0.16 : 0.96));
+  root.style.setProperty("--line", hsl(h, sat * 0.1, dark ? 0.24 : 0.88));
+  root.style.setProperty("--folder-tab", hsl(h, sat * 0.55, dark ? 0.34 : 0.8));
+  root.style.setProperty("--sky", hsl(h, sat, dark ? 0.68 : 0.46));
+  root.style.setProperty("--sky-soft", hsl(h, sat * 0.4, dark ? 0.24 : 0.93));
+  root.style.setProperty("--mark-line", dark ? "#000000" : "#ffffff");
+  root.style.setProperty("--mark-deep", hsl(h, Math.min(0.8, sat + 0.08), dark ? 0.38 : 0.28));
+  root.style.setProperty("--mark-mid", hsl(h, Math.min(0.85, sat + 0.12), dark ? 0.58 : 0.48));
+  root.style.setProperty("--mark-light", hsl(h, Math.min(0.9, sat + 0.2), dark ? 0.72 : 0.62));
+  root.style.setProperty("--lilac", hsl(h, sat * 0.75, dark ? 0.6 : 0.56));
+  root.style.setProperty("--lilac-soft", hsl(h, sat * 0.32, dark ? 0.22 : 0.94));
+  root.style.setProperty("--peach", hsl(h, sat * 0.65, dark ? 0.64 : 0.5));
+  root.style.setProperty("--peach-soft", hsl(h, sat * 0.28, dark ? 0.2 : 0.95));
+  root.style.setProperty("--mint", hsl(h, sat * 0.55, dark ? 0.52 : 0.4));
+  root.style.setProperty("--mint-soft", hsl(h, sat * 0.22, dark ? 0.18 : 0.96));
+}
+
+export function canSeeVault(user: Person, vault: Vault) {
+  if (vault.disabled) return false;
+  return user.role === "admin" || vault.memberIds.includes(user.id);
+}
+
+export function workingCandidates(files: string[]) {
+  return files.filter((file) =>
+    Object.values(APP_META).some((meta) => file.toLowerCase().endsWith(meta.ext)),
+  );
+}
+
+export function detectWorkingFile(files: string[]) {
+  const candidates = workingCandidates(files);
+  if (candidates.length === 0) return null;
+  const preferred = Object.values(APP_META)
+    .map((meta) => candidates.find((file) => file.toLowerCase().endsWith(meta.ext)))
+    .find(Boolean);
+  return preferred ?? candidates[0];
+}
+
+export function filtersActive(filters: Filters) {
+  return (
+    filters.query !== "" ||
+    filters.status !== "all" ||
+    filters.assigneeId !== "all" ||
+    filters.typeId !== "all" ||
+    filters.date !== "all" ||
+    filters.vaultId !== "all"
+  );
+}
+
+export function matchProject(
+  project: Project,
+  filters: Filters,
+  vaults: Vault[],
+  types: ProjectType[],
+  people: Person[],
+) {
+  const vault = vaults.find((item) => item.id === project.vaultId);
+  if (!vault) return false;
+  if (filters.vaultId !== "all" && project.vaultId !== filters.vaultId) return false;
+
+  const viewingArchive =
+    filters.vaultId !== "all" && vault.kind === "archive" && filters.status === "all";
+
+  if (filters.status === "archived") {
+    if (!project.archived) return false;
+  } else if (filters.status === "all") {
+    if (project.archived && !viewingArchive) return false;
+  } else if (project.archived || project.status !== filters.status) {
+    return false;
+  }
+
+  if (filters.assigneeId !== "all" && !project.assigneeIds.includes(filters.assigneeId)) {
+    return false;
+  }
+  if (filters.typeId !== "all" && project.typeId !== filters.typeId) return false;
+
+  const updated = new Date(project.updatedAt);
+  if (filters.date === "week" && !isThisWeek(updated, { weekStartsOn: 1 })) return false;
+  if (filters.date === "month" && !isThisMonth(updated)) return false;
+
+  const query = filters.query.trim().toLocaleLowerCase("ru");
+  if (!query) return true;
+  const typeName = types.find((item) => item.id === project.typeId)?.name ?? "";
+  const names = project.assigneeIds
+    .map((id) => people.find((person) => person.id === id)?.name ?? "")
+    .join(" ");
+  const hay = [
+    project.name,
+    project.folderName,
+    typeName,
+    names,
+    statusLabel(project.archived ? "archived" : project.status),
+    formatDay(project.createdAt),
+    formatDay(project.updatedAt),
+    formatSmart(project.updatedAt),
+  ]
+    .join(" ")
+    .toLocaleLowerCase("ru");
+  return hay.includes(query);
+}
+
+export function sortProjects(projects: Project[], sort: Filters["sort"]) {
+  const collator = new Intl.Collator("ru");
+  return [...projects].sort((a, b) => {
+    if (sort === "name") return collator.compare(a.name, b.name);
+    if (sort === "created") return +new Date(b.createdAt) - +new Date(a.createdAt);
+    if (sort === "updatedAsc") return +new Date(a.updatedAt) - +new Date(b.updatedAt);
+    return +new Date(b.updatedAt) - +new Date(a.updatedAt);
+  });
+}
+
+export function projectsCount(count: number) {
+  const mod10 = count % 10;
+  const mod100 = count % 100;
+  const word =
+    mod10 === 1 && mod100 !== 11
+      ? "проект"
+      : mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)
+        ? "проекта"
+        : "проектов";
+  return `${count} ${word}`;
+}
+
+export function roleLabel(role: Person["role"]) {
+  return role === "admin" ? "Администратор" : "Участник";
+}

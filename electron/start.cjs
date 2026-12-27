@@ -10,7 +10,15 @@ const url = `http://127.0.0.1:${port}`;
 
 const vite = spawn(
   process.execPath,
-  [viteBin, "--config", path.join(__dirname, "vite.config.mjs"), "--host", "127.0.0.1", "--port", String(port)],
+  [
+    viteBin,
+    "--config",
+    path.join(__dirname, "vite.config.mjs"),
+    "--host",
+    "127.0.0.1",
+    "--port",
+    String(port),
+  ],
   { cwd: root, stdio: "inherit", env: process.env },
 );
 

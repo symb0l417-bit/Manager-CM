@@ -1,0 +1,294 @@
+export type TreeFile = { relative: string; content: string };
+
+export type MaterializeResult = {
+  ok: boolean;
+  where: string;
+  mode: "electron" | "browser" | "download";
+  error?: string;
+};
+
+type ElectronFs = {
+  writeTree?: (input: { root: string; folder: string; files: TreeFile[]; canvas?: { width: number; height: number } }) => Promise<string>;
+  copyVersion?: (input: {
+    root: string;
+    folder: string;
+    label: string;
+    files: string[];
+  }) => Promise<{ ok: boolean; files?: string[]; error?: string }>;
+  moveFolder?: (input: { root: string; folder: string; archive: string }) => Promise<{ ok: boolean; error?: string }>;
+  listDir?: (input: { root: string; folder: string }) => Promise<{ ok: boolean; error?: string; entries?: DirEntry[] }>;
+  scanProjects?: (root: string) => Promise<{
+    ok: boolean;
+    error?: string;
+    folders?: Array<{ name: string; files: string[]; versions: { label: string; files: string[] }[]; updatedAt: string }>;
+  }>;
+  pickDirectory?: () => Promise<string | null>;
+  pickProgram?: () => Promise<string | null>;
+  pickFile?: () => Promise<string | null>;
+  openInApp?: (input: { program: string; file?: string }) => Promise<{ ok: boolean; error?: string }>;
+  openDefault?: (file: string) => Promise<{ ok: boolean; error?: string }>;
+  exportPhotoshop?: (program: string) => Promise<{ ok: boolean; dataUrl?: string; error?: string }>;
+};
+
+function electron(): ElectronFs | undefined {
+  return (window as Window & { electronAPI?: ElectronFs }).electronAPI;
+}
+
+const handles = new Map<string, FileSystemDirectoryHandle>();
+
+function rememberHandle(name: string, handle: FileSystemDirectoryHandle) {
+  handles.set(name, handle);
+}
+
+export async function pickRoot(): Promise<string | null> {
+  const api = electron();
+  if (api?.pickDirectory) return api.pickDirectory();
+  const picker = (window as Window & { showDirectoryPicker?: () => Promise<FileSystemDirectoryHandle> })
+    .showDirectoryPicker;
+  if (!picker) return null;
+  try {
+    const handle = await picker();
+    rememberHandle(handle.name, handle);
+    return handle.name;
+  } catch (error) {
+    if (error instanceof DOMException && error.name === "AbortError") return null;
+    throw error;
+  }
+}
+
+export async function pickFile(): Promise<string | null> {
+  const api = electron();
+  if (api?.pickFile) return api.pickFile();
+  return null;
+}
+
+export async function pickProgram(): Promise<string | null> {
+  const api = electron();
+  if (api?.pickProgram) return api.pickProgram();
+  return null;
+}
+
+export async function exportPhotoshopFrame(program: string) {
+  const api = electron();
+  if (!api?.exportPhotoshop) return { ok: false, error: "Экспорт кадра работает в десктопной версии" };
+  return api.exportPhotoshop(program);
+}
+
+export async function openInApp(program: string, file?: string) {
+  const api = electron();
+  if (!api?.openInApp) return { ok: false, error: "Запуск работает в десктопной версии" };
+  return api.openInApp({ program, file });
+}
+
+export async function openDefault(file: string) {
+  const api = electron();
+  if (!api?.openDefault) return { ok: false, error: "Открытие по системе работает в десктопной версии" };
+  return api.openDefault(file);
+}
+
+export async function checkRoot(path: string): Promise<{ ok: boolean; error?: string }> {
+  const api = electron();
+  if (api?.checkDirectory) return api.checkDirectory(path);
+  if (!path.trim()) return { ok: false, error: "Выберите папку" };
+  return { ok: true };
+}
+
+export type DirEntry = {
+  name: string;
+  relative: string;
+  kind: "file" | "dir";
+  size?: number;
+  children?: DirEntry[];
+};
+
+export async function scanProjects(root: string) {
+  const api = electron();
+  if (!api?.scanProjects) return { ok: false as const, error: "Импорт работает в десктопной версии" };
+  return api.scanProjects(root);
+}
+
+export async function listDir(root: string, folder: string) {
+  const api = electron();
+  if (!api?.listDir) return { ok: false as const, error: "Список файлов работает в десктопной версии" };
+  return api.listDir({ root, folder }) as Promise<{ ok: boolean; error?: string; entries?: DirEntry[] }>;
+}
+
+export async function copyVersion(input: {
+  root: string;
+  folder: string;
+  label: string;
+  files: string[];
+}) {
+  const api = electron();
+  if (!api?.copyVersion) return { ok: false, error: "Копирование версий работает в десктопной версии" };
+  return api.copyVersion(input);
+}
+
+export async function moveFolder(input: { root: string; folder: string; archive: string }) {
+  const api = electron();
+  if (!api?.moveFolder) return { ok: false, error: "Перенос работает в десктопной версии" };
+  return api.moveFolder(input);
+}
+
+export async function materializeProject(input: {
+  root: string;
+  folder: string;
+  files: TreeFile[];
+  canvas?: { width: number; height: number };
+}): Promise<MaterializeResult> {
+  const api = electron();
+  if (api?.writeTree) {
+    try {
+      const where = await api.writeTree(input);
+      return { ok: true, where, mode: "electron" };
+    } catch (error) {
+      return {
+        ok: false,
+        where: input.root,
+        mode: "electron",
+        error: error instanceof Error ? error.message : "Не удалось создать папку",
+      };
+    }
+  }
+
+  const picker = (window as Window & { showDirectoryPicker?: () => Promise<FileSystemDirectoryHandle> })
+    .showDirectoryPicker;
+  if (picker) {
+    try {
+      const root = await picker();
+      const folder = await root.getDirectoryHandle(input.folder, { create: true });
+      for (const file of input.files) {
+        const parts = file.relative.split("/").filter(Boolean);
+        let dir = folder;
+        for (const part of parts.slice(0, -1)) {
+          dir = await dir.getDirectoryHandle(part, { create: true });
+        }
+        const handle = await dir.getFileHandle(parts.at(-1) ?? "file.txt", { create: true });
+        const writable = await handle.createWritable();
+        await writable.write(file.content);
+        await writable.close();
+      }
+      return { ok: true, where: `${input.root}/${input.folder}`, mode: "browser" };
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "AbortError") {
+        return { ok: false, where: input.root, mode: "browser", error: "Выбор папки отменён" };
+      }
+    }
+  }
+
+  downloadZip(`${safeName(input.folder)}.zip`, input.folder, input.files);
+  return { ok: true, where: input.root, mode: "download" };
+}
+
+export function projectFiles(name: string, template: string, versioning: boolean): TreeFile[] {
+  const isPsd = template.toLowerCase().endsWith(".psd");
+  const files: TreeFile[] = [
+    {
+      relative: template,
+      content: isPsd
+        ? "PSD"
+        : `# ${name}\n\nСоздано в Менеджер ЦМ.\nШаблон: ${template}\n`,
+    },
+    {
+      relative: "README.txt",
+      content: `Проект: ${name}\nПапка собрана в Менеджер ЦМ.\n`,
+    },
+  ];
+  if (versioning) {
+    files.push({
+      relative: "versions/v01/note.txt",
+      content: "Первая версия.\n",
+    });
+  }
+  return files;
+}
+
+function safeName(value: string) {
+  return value.replace(/[<>:"/\\|?*]/g, "-").trim() || "project";
+}
+
+function downloadZip(filename: string, folder: string, files: TreeFile[]) {
+  const entries = files.map((file) => ({
+    name: `${folder}/${file.relative}`.replaceAll("\\", "/"),
+    data: new TextEncoder().encode(file.content),
+  }));
+  const blob = new Blob([zipStore(entries)], { type: "application/zip" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  link.click();
+  URL.revokeObjectURL(url);
+}
+
+function zipStore(entries: { name: string; data: Uint8Array }[]) {
+  const chunks: Uint8Array[] = [];
+  const central: Uint8Array[] = [];
+  let offset = 0;
+  const crcTable = makeCrcTable();
+
+  for (const entry of entries) {
+    const name = new TextEncoder().encode(entry.name);
+    const crc = crc32(entry.data, crcTable);
+    const local = new Uint8Array(30 + name.length);
+    const view = new DataView(local.buffer);
+    view.setUint32(0, 0x04034b50, true);
+    view.setUint16(8, 0, true);
+    view.setUint32(14, crc, true);
+    view.setUint32(18, entry.data.length, true);
+    view.setUint32(22, entry.data.length, true);
+    view.setUint16(26, name.length, true);
+    local.set(name, 30);
+    chunks.push(local, entry.data);
+
+    const cen = new Uint8Array(46 + name.length);
+    const cenView = new DataView(cen.buffer);
+    cenView.setUint32(0, 0x02014b50, true);
+    cenView.setUint16(8, 0, true);
+    cenView.setUint32(16, crc, true);
+    cenView.setUint32(20, entry.data.length, true);
+    cenView.setUint32(24, entry.data.length, true);
+    cenView.setUint16(28, name.length, true);
+    cenView.setUint32(42, offset, true);
+    cen.set(name, 46);
+    central.push(cen);
+    offset += local.length + entry.data.length;
+  }
+
+  const centralSize = central.reduce((sum, item) => sum + item.length, 0);
+  const end = new Uint8Array(22);
+  const endView = new DataView(end.buffer);
+  endView.setUint32(0, 0x06054b50, true);
+  endView.setUint16(8, entries.length, true);
+  endView.setUint16(10, entries.length, true);
+  endView.setUint32(12, centralSize, true);
+  endView.setUint32(16, offset, true);
+  return concat([...chunks, ...central, end]);
+}
+
+function concat(parts: Uint8Array[]) {
+  const size = parts.reduce((sum, part) => sum + part.length, 0);
+  const out = new Uint8Array(size);
+  let cursor = 0;
+  for (const part of parts) {
+    out.set(part, cursor);
+    cursor += part.length;
+  }
+  return out;
+}
+
+function makeCrcTable() {
+  const table = new Uint32Array(256);
+  for (let i = 0; i < 256; i += 1) {
+    let c = i;
+    for (let k = 0; k < 8; k += 1) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    table[i] = c >>> 0;
+  }
+  return table;
+}
+
+function crc32(data: Uint8Array, table: Uint32Array) {
+  let crc = 0xffffffff;
+  for (const byte of data) crc = table[(crc ^ byte) & 0xff] ^ (crc >>> 8);
+  return (crc ^ 0xffffffff) >>> 0;
+}

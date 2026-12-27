@@ -1,0 +1,122 @@
+import { useState } from "react";
+import {
+  FolderKanban,
+  FolderTree,
+  HardDrive,
+  House,
+  LogOut,
+  Settings,
+  type LucideIcon,
+} from "lucide-react";
+import { cn } from "@/lib/cn";
+import { roleLabel } from "@/lib/format";
+import { useSessionUser, useStudio } from "@/lib/store";
+import type { ViewId } from "@/lib/types";
+import { Avatar, Mark } from "@/components/ui";
+
+const NAV: { id: ViewId; label: string; icon: LucideIcon }[] = [
+  { id: "home", label: "Главная", icon: House },
+  { id: "projects", label: "Проекты", icon: FolderKanban },
+  { id: "files", label: "Файлы", icon: FolderTree },
+  { id: "storage", label: "Хранилища", icon: HardDrive },
+  { id: "settings", label: "Настройки", icon: Settings },
+];
+
+export function Sidebar() {
+  const view = useStudio((state) => state.view);
+  const setView = useStudio((state) => state.setView);
+  const logout = useStudio((state) => state.logout);
+  const user = useSessionUser();
+  const [open, setOpen] = useState(false);
+  if (!user) return null;
+
+  return (
+    <aside className="hidden w-24 shrink-0 flex-col items-center border-r border-line bg-surface py-4 md:flex">
+      <Mark />
+      <span className="mt-2 text-xs font-semibold">Менеджер ЦМ</span>
+      <nav className="mt-6 flex w-full flex-1 flex-col items-center gap-1 overflow-y-auto px-2">
+        {NAV.map((item) => {
+          const Icon = item.icon;
+          const active = view === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => setView(item.id)}
+              className={cn(
+                "flex w-full flex-col items-center gap-1 rounded-2xl px-1 py-2 text-xs font-medium transition-colors",
+                active ? "bg-sky-soft text-ink" : "text-muted hover:bg-surface-2 hover:text-ink",
+              )}
+            >
+              <Icon className="size-5" strokeWidth={1.75} aria-hidden="true" />
+              <span className="text-center leading-tight">{item.label}</span>
+            </button>
+          );
+        })}
+      </nav>
+      <div className="relative mt-3">
+        {open && (
+          <button
+            type="button"
+            className="fixed inset-0 z-20 cursor-default"
+            aria-label="Закрыть меню"
+            onClick={() => setOpen(false)}
+          />
+        )}
+        <button
+          type="button"
+          className="relative z-30 rounded-full"
+          aria-label="Аккаунт"
+          onClick={() => setOpen((value) => !value)}
+        >
+          <Avatar person={user} />
+        </button>
+        {open && (
+          <div className="absolute bottom-0 left-14 z-30 w-56 rounded-2xl border border-line bg-surface p-3 shadow-soft">
+            <p className="font-semibold">{user.name}</p>
+            <p className="text-sm text-muted">{roleLabel(user.role)}</p>
+            <button
+              type="button"
+              className="mt-3 flex h-10 w-full items-center gap-2 rounded-xl px-2 text-sm hover:bg-surface-2"
+              onClick={logout}
+            >
+              <LogOut className="size-4" strokeWidth={1.75} />
+              Выйти
+            </button>
+          </div>
+        )}
+      </div>
+    </aside>
+  );
+}
+
+export function MobileNav() {
+  const view = useStudio((state) => state.view);
+  const setView = useStudio((state) => state.setView);
+  return (
+    <nav className="fixed inset-x-0 bottom-0 z-30 flex border-t border-line bg-surface md:hidden">
+      {NAV.map((item) => {
+        const Icon = item.icon;
+        const active = view === item.id;
+        return (
+          <button
+            key={item.id}
+            type="button"
+            aria-label={item.label}
+            onClick={() => setView(item.id)}
+            className="flex h-16 flex-1 items-center justify-center"
+          >
+            <span
+              className={cn(
+                "grid size-11 place-items-center rounded-2xl",
+                active ? "bg-sky-soft text-ink" : "text-muted",
+              )}
+            >
+              <Icon className="size-5" strokeWidth={1.75} />
+            </span>
+          </button>
+        );
+      })}
+    </nav>
+  );
+}

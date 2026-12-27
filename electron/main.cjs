@@ -1,0 +1,527 @@
+const { app, BrowserWindow, shell, ipcMain, dialog } = require("electron");
+const path = require("node:path");
+const http = require("node:http");
+const fsSync = require("node:fs");
+const fs = require("node:fs/promises");
+const { spawn } = require("node:child_process");
+
+const isDev = process.env.ELECTRON_DEV === "1";
+
+let mainWindow = null;
+let staticServer = null;
+
+function appIcon() {
+  const candidates = [
+    path.join(process.resourcesPath, "icon.png"),
+    path.join(__dirname, "../public/icon.png"),
+  ];
+  return candidates.find((file) => fsSync.existsSync(file));
+}
+
+function createWindow() {
+  mainWindow = new BrowserWindow({
+    width: 1440,
+    height: 900,
+    minWidth: 1100,
+    minHeight: 720,
+    title: "Менеджер ЦМ",
+    icon: appIcon(),
+    backgroundColor: "#f3efe8",
+    show: false,
+    autoHideMenuBar: true,
+    webPreferences: {
+      preload: path.join(__dirname, "preload.cjs"),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
+
+  mainWindow.once("ready-to-show", () => {
+    mainWindow.show();
+  });
+  setTimeout(() => {
+    if (mainWindow && !mainWindow.isVisible()) mainWindow.show();
+  }, 1500);
+
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    if (url.startsWith("http")) {
+      shell.openExternal(url);
+    }
+    return { action: "deny" };
+  });
+
+  if (isDev) {
+    const devUrl = process.env.VELLUM_DEV_URL || "http://127.0.0.1:8090";
+    mainWindow.loadURL(devUrl).catch((err) => {
+      console.error("Failed to load dev server:", err);
+    });
+  } else if (staticServer) {
+    mainWindow.loadURL(`http://127.0.0.1:${staticServer.address().port}/`).catch((err) => {
+      console.error("Failed to load app:", err);
+    });
+  }
+
+  mainWindow.webContents.on("did-fail-load", (_event, code, description) => {
+    const html = `<body style="font-family:sans-serif;padding:32px;background:#f3efe8">
+      <h1>Не удалось открыть интерфейс</h1>
+      <p>${description} (${code})</p>
+    </body>`;
+    mainWindow.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
+  });
+
+  mainWindow.on("closed", () => {
+    mainWindow = null;
+  });
+}
+
+function safeJoin(root, ...parts) {
+  const base = path.resolve(String(root || ""));
+  const clean = parts
+    .flatMap((part) => String(part).split(/[\\/]+/))
+    .filter((part) => part && part !== "." && part !== "..");
+  const target = path.resolve(base, ...clean);
+  const prefix = base.endsWith(path.sep) ? base : base + path.sep;
+  if (target !== base && !target.startsWith(prefix)) {
+    throw new Error("Путь выходит за корень хранилища");
+  }
+  return target;
+}
+
+ipcMain.handle("fs:pick-directory", async () => {
+  const result = await dialog.showOpenDialog({
+    title: "Выберите папку хранилища",
+    properties: ["openDirectory", "createDirectory"],
+  });
+  return result.canceled ? null : result.filePaths[0];
+});
+
+ipcMain.handle("fs:check-directory", async (_event, input) => {
+  const target = String(input || "");
+  if (!target) return { ok: false, error: "Путь пустой" };
+  try {
+    const stat = await fs.stat(target);
+    if (!stat.isDirectory()) return { ok: false, error: "Это не папка" };
+    return { ok: true };
+  } catch (error) {
+    const code = error && error.code;
+    if (code === "ENOENT") return { ok: false, error: "Папка не найдена" };
+    if (code === "EACCES" || code === "EPERM") return { ok: false, error: "Нет прав на эту папку" };
+    return { ok: false, error: "Не удалось открыть папку" };
+  }
+});
+
+function blankPsd(width = 1080, height = 1080) {
+  const w = Math.max(1, Math.min(8000, Number(width) || 1080));
+  const h = Math.max(1, Math.min(8000, Number(height) || 1080));
+  const header = Buffer.alloc(26);
+  header.write("8BPS", 0, "ascii");
+  header.writeUInt16BE(1, 4);
+  header.writeUInt16BE(3, 12);
+  header.writeUInt32BE(h, 14);
+  header.writeUInt32BE(w, 18);
+  header.writeUInt16BE(8, 22);
+  header.writeUInt16BE(3, 24);
+  const lengths = Buffer.alloc(12);
+  const compression = Buffer.alloc(2);
+  const pixels = Buffer.alloc(w * h * 3, 255);
+  return Buffer.concat([header, lengths, compression, pixels]);
+}
+
+async function writeProjectFile(target, content, canvas) {
+  if (target.toLowerCase().endsWith(".psd")) {
+    await fs.writeFile(target, blankPsd(canvas?.width, canvas?.height));
+    return;
+  }
+  await fs.writeFile(target, String(content ?? ""), "utf8");
+}
+
+async function repairIfFakePsd(file) {
+  if (!file.toLowerCase().endsWith(".psd")) return;
+  const stat = await fs.stat(file);
+  if (stat.size > 200) return;
+  const head = Buffer.alloc(4);
+  const handle = await fs.open(file, "r");
+  await handle.read(head, 0, 4, 0);
+  await handle.close();
+  if (head.toString("ascii") === "8BPS") return;
+  await fs.writeFile(file, blankPsd());
+}
+
+ipcMain.handle("fs:scan-projects", async (_event, root) => {
+  const dir = path.normalize(String(root || "").trim());
+  const workExt = [".psd", ".psb", ".aep", ".aepx", ".prproj", ".blend", ".ai"];
+  const isWork = (name) => workExt.some((ext) => name.toLowerCase().endsWith(ext));
+  async function readLevel(folder) {
+    const names = await fs.readdir(folder);
+    const files = [];
+    const dirs = [];
+    for (const name of names) {
+      if (!name || name.startsWith(".")) continue;
+      const full = path.join(folder, name);
+      let stat;
+      try {
+        stat = await fs.stat(full);
+      } catch {
+        continue;
+      }
+      if (stat.isDirectory()) dirs.push({ name, full, stat });
+      else if (stat.isFile()) files.push(name);
+    }
+    return { files, dirs };
+  }
+  async function versionsOf(dirs) {
+    const versions = [];
+    const rest = [];
+    for (const sub of dirs) {
+      if (/^v\d+/i.test(sub.name)) {
+        const versionFiles = (await fs.readdir(sub.full)).filter((name) => name && !name.startsWith("."));
+        versions.push({ label: sub.name, files: versionFiles.map((name) => path.join(sub.name, name)) });
+      } else rest.push(sub);
+    }
+    return { versions, rest };
+  }
+  try {
+    const top = await readLevel(dir);
+    const folders = [];
+    for (const entry of top.dirs) {
+      const inner = await readLevel(entry.full);
+      const { versions, rest } = await versionsOf(inner.dirs);
+      const hasWork = inner.files.some(isWork);
+      if (!hasWork && versions.length === 0 && rest.length) {
+        for (const sub of rest) {
+          const deep = await readLevel(sub.full);
+          const deepSplit = await versionsOf(deep.dirs);
+          folders.push({
+            name: path.join(entry.name, sub.name),
+            files: deep.files,
+            versions: deepSplit.versions,
+            updatedAt: sub.stat.mtime.toISOString(),
+          });
+        }
+        continue;
+      }
+      folders.push({
+        name: entry.name,
+        files: inner.files,
+        versions,
+        updatedAt: entry.stat.mtime.toISOString(),
+      });
+    }
+    folders.sort((a, b) => a.name.localeCompare(b.name));
+    return { ok: true, folders };
+  } catch (error) {
+    const code = error && error.code;
+    if (code === "ENOENT") return { ok: false, error: "Папка не найдена: " + dir };
+    if (code === "EACCES" || code === "EPERM") return { ok: false, error: "Нет прав на папку: " + dir };
+    return { ok: false, error: error instanceof Error ? error.message : "Не удалось прочитать папку" };
+  }
+});
+
+ipcMain.handle("fs:list-dir", async (_event, input) => {
+  const dir = safeJoin(String(input?.root || ""), String(input?.folder || ""));
+  async function walk(current, rel) {
+    const entries = await fs.readdir(current, { withFileTypes: true });
+    const out = [];
+    for (const entry of entries) {
+      const nextRel = rel ? path.join(rel, entry.name) : entry.name;
+      if (entry.isDirectory()) {
+        out.push({
+          name: entry.name,
+          relative: nextRel,
+          kind: "dir",
+          children: await walk(path.join(current, entry.name), nextRel),
+        });
+      } else {
+        const stat = await fs.stat(path.join(current, entry.name));
+        out.push({ name: entry.name, relative: nextRel, kind: "file", size: stat.size });
+      }
+    }
+    out.sort((a, b) => Number(a.kind === "file") - Number(b.kind === "file") || a.name.localeCompare(b.name));
+    return out;
+  }
+  try {
+    return { ok: true, entries: await walk(dir, "") };
+  } catch {
+    return { ok: false, error: "Папка проекта не найдена на диске" };
+  }
+});
+
+ipcMain.handle("fs:copy-version", async (_event, input) => {
+  const root = String(input?.root || "");
+  const folder = String(input?.folder || "");
+  const label = String(input?.label || "v01");
+  const files = Array.isArray(input?.files) ? input.files : [];
+  const copied = [];
+  for (const file of files) {
+    const relative = String(file || "");
+    const base = path.basename(relative.replace(/\\/g, "/"));
+    if (!base || base === "." || base === "..") continue;
+    const src = safeJoin(root, folder, relative);
+    const dest = safeJoin(root, folder, label, base);
+    try {
+      await fs.access(src);
+      await fs.mkdir(path.dirname(dest), { recursive: true });
+      await fs.copyFile(src, dest);
+      copied.push(path.join(label, base));
+    } catch {
+      return { ok: false, error: `Исходный файл не найден: ${base}`, files: copied };
+    }
+  }
+  if (copied.length === 0) return { ok: false, error: "Нечего копировать" };
+  return { ok: true, files: copied };
+});
+
+ipcMain.handle("fs:move-folder", async (_event, input) => {
+  const folder = String(input?.folder || "");
+  const toRoot = String(input?.archive || "");
+  if (!toRoot) return { ok: false, error: "Укажите папку архива в настройках" };
+  if (!folder) return { ok: false, error: "У проекта нет имени папки" };
+  let from;
+  try {
+    from = safeJoin(String(input?.root || ""), folder);
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : "Некорректный путь проекта" };
+  }
+  const to = path.join(toRoot, folder);
+  await fs.mkdir(toRoot, { recursive: true });
+  try {
+    await fs.access(to);
+    return { ok: false, error: "В архиве уже есть папка с таким именем" };
+  } catch {
+    /* free */
+  }
+  try {
+    await fs.access(from);
+  } catch {
+    await fs.mkdir(to, { recursive: true });
+    return { ok: true, created: true };
+  }
+  try {
+    await fs.rename(from, to);
+    return { ok: true };
+  } catch (error) {
+    const code = error && error.code;
+    if (code === "EXDEV" || code === "EPERM" || code === "EBUSY") {
+      await fs.cp(from, to, { recursive: true });
+      try {
+        await fs.rm(from, { recursive: true, force: true, maxRetries: 8, retryDelay: 200 });
+      } catch (removeError) {
+        await fs.rm(to, { recursive: true, force: true }).catch(() => undefined);
+        return {
+          ok: false,
+          error: removeError instanceof Error ? removeError.message : "Исходная папка не удалилась, копирование отменено",
+        };
+      }
+      try {
+        await fs.access(from);
+        await fs.rm(to, { recursive: true, force: true }).catch(() => undefined);
+        return { ok: false, error: "Исходная папка осталась на месте, перенос отменён" };
+      } catch {
+        return { ok: true };
+      }
+    }
+    return { ok: false, error: error instanceof Error ? error.message : "Не удалось перенести папку" };
+  }
+});
+
+ipcMain.handle("fs:write-tree", async (_event, input) => {
+  const root = String(input?.root || "");
+  const folder = String(input?.folder || "project");
+  const files = Array.isArray(input?.files) ? input.files : [];
+  const dir = safeJoin(root, folder);
+  await fs.mkdir(dir, { recursive: true });
+  for (const file of files) {
+    const relative = String(file?.relative || "file.txt");
+    const target = safeJoin(dir, relative);
+    await fs.mkdir(path.dirname(target), { recursive: true });
+    await writeProjectFile(target, file?.content, input?.canvas);
+  }
+  return dir;
+});
+
+function rendererRoot() {
+  const candidates = [
+    path.join(process.resourcesPath, "renderer"),
+    path.join(__dirname, "../dist-electron"),
+  ];
+  for (const dir of candidates) {
+    if (fsSync.existsSync(path.join(dir, "index.html"))) return dir;
+  }
+  return candidates[0];
+}
+
+function startStatic() {
+  const root = rendererRoot();
+  const types = {
+    ".html": "text/html; charset=utf-8",
+    ".js": "text/javascript; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".svg": "image/svg+xml",
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
+    ".json": "application/json",
+    ".woff2": "font/woff2",
+  };
+  return new Promise((resolve, reject) => {
+    const server = http.createServer((req, res) => {
+      const url = new URL(req.url || "/", "http://127.0.0.1");
+      let pathname = decodeURIComponent(url.pathname);
+      if (pathname === "/") pathname = "/index.html";
+      pathname = pathname.replace(/^[/\\]+/, "");
+      const filePath = path.normalize(path.join(root, pathname));
+      const prefix = root.endsWith(path.sep) ? root : root + path.sep;
+      if (filePath !== root && !filePath.startsWith(prefix)) {
+        res.writeHead(403);
+        res.end("forbidden");
+        return;
+      }
+      fsSync.readFile(filePath, (error, data) => {
+        if (error) {
+          res.writeHead(404);
+          res.end("not found");
+          return;
+        }
+        res.writeHead(200, { "content-type": types[path.extname(filePath).toLowerCase()] || "application/octet-stream" });
+        res.end(data);
+      });
+    });
+    server.once("error", reject);
+    server.listen(47321, "127.0.0.1", () => resolve(server));
+  });
+}
+
+app.whenReady().then(async () => {
+  if (!isDev) staticServer = await startStatic();
+  createWindow();
+
+  app.on("activate", () => {
+    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+  });
+});
+
+app.on("window-all-closed", () => {
+  if (process.platform !== "darwin") app.quit();
+});
+
+ipcMain.handle("app:pick-file", async () => {
+  const result = await dialog.showOpenDialog({
+    title: "Выберите файл",
+    properties: ["openFile"],
+  });
+  return result.canceled ? null : result.filePaths[0];
+});
+
+ipcMain.handle("app:pick-program", async () => {
+  const result = await dialog.showOpenDialog({
+    title: "Выберите программу",
+    properties: ["openFile"],
+    filters: [{ name: "Программа", extensions: ["exe", "app", "bat", "cmd"] }],
+  });
+  return result.canceled ? null : result.filePaths[0];
+});
+
+ipcMain.handle("app:open-default", async (_event, file) => {
+  const target = String(file || "");
+  if (!target) return { ok: false, error: "Файл не указан" };
+  try {
+    await fs.access(target);
+  } catch {
+    return { ok: false, error: "Файл не найден на диске" };
+  }
+  const result = await shell.openPath(target);
+  return result ? { ok: false, error: result } : { ok: true };
+});
+
+ipcMain.handle("app:open", async (_event, input) => {
+  const program = String(input?.program || "");
+  const file = String(input?.file || "");
+  if (!program) return { ok: false, error: "Укажите путь к программе в настройках" };
+  try {
+    await fs.access(program);
+  } catch {
+    return { ok: false, error: "Программа по этому пути не найдена" };
+  }
+  if (file) {
+    try {
+      await fs.access(file);
+    } catch {
+      return { ok: false, error: "Файл проекта ещё не создан на диске. Сначала создайте папку." };
+    }
+    try {
+      await repairIfFakePsd(file);
+    } catch (error) {
+      return { ok: false, error: error instanceof Error ? error.message : "Не удалось подготовить PSD" };
+    }
+  }
+  return await new Promise((resolve) => {
+    const child = spawn(program, file ? [file] : [], {
+      detached: true,
+      stdio: "ignore",
+      windowsHide: false,
+    });
+    let settled = false;
+    child.once("error", (error) => {
+      if (settled) return;
+      settled = true;
+      resolve({ ok: false, error: error.message || "Не удалось запустить программу" });
+    });
+    child.once("spawn", () => {
+      if (settled) return;
+      settled = true;
+      child.unref();
+      resolve({ ok: true });
+    });
+  });
+});
+ipcMain.handle("ps:export", async (_event, program) => {
+  const exe = String(program || "");
+  if (!exe) return { ok: false, error: "Укажите путь к Photoshop в настройках" };
+  try {
+    await fs.access(exe);
+  } catch {
+    return { ok: false, error: "Photoshop по этому пути не найден" };
+  }
+  const os = require("node:os");
+  const stamp = Date.now();
+  const out = path.join(os.tmpdir(), `vellum-frame-${stamp}.png`);
+  const script = path.join(os.tmpdir(), `vellum-export-${stamp}.jsx`);
+  const jsOut = out.replace(/\\/g, "/");
+  const jsx = [
+    "#target photoshop",
+    "app.displayDialogs = DialogModes.NO;",
+    "if (app.documents.length === 0) { throw new Error('Нет открытого документа'); }",
+    "var src = app.activeDocument;",
+    "var dup = src.duplicate();",
+    "dup.flatten();",
+    `var file = new File(${JSON.stringify(jsOut)});`,
+    "var opts = new PNGSaveOptions();",
+    "dup.saveAs(file, opts, true);",
+    "dup.close(SaveOptions.DONOTSAVECHANGES);",
+  ].join("\n");
+  await fs.writeFile(script, jsx, "utf8");
+  await new Promise((resolve, reject) => {
+    const child = spawn(exe, ["-r", script], { detached: true, stdio: "ignore", windowsHide: false });
+    child.once("error", reject);
+    child.once("spawn", () => {
+      child.unref();
+      resolve();
+    });
+  }).catch((error) => ({ failed: error }));
+  const started = Date.now();
+  while (Date.now() - started < 20000) {
+    try {
+      const stat = await fs.stat(out);
+      if (stat.size > 32) {
+        const data = await fs.readFile(out);
+        return { ok: true, dataUrl: `data:image/png;base64,${data.toString("base64")}` };
+      }
+    } catch {
+      /* file not ready */
+    }
+    await new Promise((resolve) => setTimeout(resolve, 400));
+  }
+  return { ok: false, error: "Photoshop не отдал кадр. Откройте документ и попробуйте снова." };
+});

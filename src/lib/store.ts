@@ -1,0 +1,1343 @@
+import { create } from "zustand";
+import { persist, createJSONStorage } from "zustand/middleware";
+import {
+  APP_META,
+  STORAGE_TYPE_ID,
+  applyPattern,
+  assigneeToken,
+  canSeeVault,
+  detectWorkingFile,
+  filePath,
+  matchProject,
+  namingVars,
+  normalizeVaultPath,
+  safeSegment,
+  sortProjects,
+  templateFileName,
+  uniqueFolder,
+} from "@/lib/format";
+import { getServerUrl, remoteLogin, setServerUrl, setToken, syncChanges, type SyncOp } from "@/lib/remote";
+import { createSeed } from "@/lib/seed";
+import { copyVersion, materializeProject, moveFolder, openInApp, projectFiles } from "@/lib/fs";
+import {
+  defaultFilters,
+  type Filters,
+  type Modal,
+  type Person,
+  type Project,
+  type ProjectType,
+  type Settings,
+  type TypeInput,
+  type UserInput,
+  type VaultInput,
+  type ViewId,
+} from "@/lib/types";
+
+type Toast = { id: string; text: string };
+
+function storageType(folderPattern: string) {
+  return {
+    id: STORAGE_TYPE_ID,
+    name: "Хранилище",
+    appId: "vscode" as const,
+    templateFile: "",
+    tone: "sky" as const,
+    folderPattern,
+    versioning: false,
+    versionPattern: "v{n}",
+  };
+}
+
+function withStorageType(types: ProjectType[], folderPattern: string) {
+  if (types.some((item) => item.id === STORAGE_TYPE_ID)) return types;
+  return [...types, storageType(folderPattern)];
+}
+
+function withoutWorkingFile(project: { workingFile?: string | null; files?: string[] }) {
+  return !project.workingFile && !detectWorkingFile(project.files ?? []);
+}
+
+function mergeVaults(remote: StudioState["vaults"], local: StudioState["vaults"]) {
+  const byId = new Map(remote.map((vault) => [vault.id, vault]));
+  for (const vault of local) {
+    if (!byId.has(vault.id)) byId.set(vault.id, vault);
+  }
+  return [...byId.values()];
+}
+
+function mergeRemoteProjects(remote: StudioState["projects"], local: StudioState["projects"]) {
+  const previous = new Map(local.map((project) => [project.id, project]));
+  return remote.map((project) => {
+    const old = previous.get(project.id);
+    const remoteCover = project.cover && !project.cover.startsWith("data:") ? project.cover : null;
+    const cover = remoteCover || old?.cover || null;
+    const next = {
+      ...project,
+      cover,
+      coverSource: cover ? project.coverSource || old?.coverSource || null : null,
+    };
+    return withoutWorkingFile(next) ? { ...next, typeId: STORAGE_TYPE_ID } : next;
+  });
+}
+
+function openDb() {
+  return new Promise<IDBDatabase>((resolve, reject) => {
+    const request = indexedDB.open("manager-cm", 1);
+    request.onupgradeneeded = () => request.result.createObjectStore("kv");
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+}
+
+const deskStorage = {
+  async getItem(name: string) {
+    try {
+      const db = await openDb();
+      const saved = await new Promise<string | undefined>((resolve, reject) => {
+        const request = db.transaction("kv").objectStore("kv").get(name);
+        request.onsuccess = () => resolve(request.result as string | undefined);
+        request.onerror = () => reject(request.error);
+      });
+      if (saved) return saved;
+    } catch {
+      /* indexedDB недоступен */
+    }
+    return localStorage.getItem(name) || localStorage.getItem("vellum-desk-v1");
+  },
+  async setItem(name: string, value: string) {
+    try {
+      localStorage.removeItem("vellum-desk-v1");
+    } catch {
+      /* старый ключ мог не помещаться */
+    }
+    try {
+      const db = await openDb();
+      await new Promise<void>((resolve, reject) => {
+        const request = db.transaction("kv", "readwrite").objectStore("kv").put(value, name);
+        request.onsuccess = () => resolve();
+        request.onerror = () => reject(request.error);
+      });
+    } catch {
+      try {
+        localStorage.setItem(name, value);
+      } catch {
+        /* квота кончилась — полный снимок уже в IndexedDB или не влез */
+      }
+    }
+  },
+  async removeItem(name: string) {
+    localStorage.removeItem(name);
+    try {
+      const db = await openDb();
+      db.transaction("kv", "readwrite").objectStore("kv").delete(name);
+    } catch {
+      /* ignore */
+    }
+  },
+};
+
+type Data = ReturnType<typeof createSeed>;
+
+export type StudioState = Data & {
+  hydrated: boolean;
+  sessionUserId: string | null;
+  view: ViewId;
+  filters: Filters;
+  selecting: boolean;
+  selectedIds: string[];
+  detailId: string | null;
+  filesProjectId: string | null;
+  modal: Modal | null;
+  toasts: Toast[];
+  login: (userId: string, password: string) => boolean;
+  loginWithName: (login: string, password: string, api?: string) => Promise<boolean>;
+  connectServer: (url: string) => Promise<void>;
+  logout: () => void;
+  setView: (view: ViewId) => void;
+  setFilter: <K extends keyof Filters>(key: K, value: Filters[K]) => void;
+  clearFilters: () => void;
+  openVault: (vaultId: string) => void;
+  setSelecting: (on: boolean) => void;
+  toggleSelected: (id: string) => void;
+  selectMany: (ids: string[]) => void;
+  setDetail: (id: string | null) => void;
+  openInFiles: (projectId: string) => void;
+  setModal: (modal: Modal | null) => void;
+  closeTransient: () => void;
+  pushToast: (text: string) => void;
+  toggleTheme: () => void;
+  updateSettings: (patch: Partial<Settings>) => void;
+  setPassword: (userId: string, password: string) => void;
+  createProject: (input: {
+    name: string;
+    typeId: string;
+    vaultId: string;
+    assigneeIds: string[];
+    canvas?: { width: number; height: number };
+    versioning?: boolean;
+  }) => void;
+  updateProject: (
+    id: string,
+    patch: Partial<Pick<Project, "name" | "status" | "assigneeIds">>,
+  ) => void;
+  patchProjects: (ids: string[], patch: Partial<Pick<Project, "status" | "assigneeIds">>) => void;
+  setCover: (id: string, cover: string, source: Project["coverSource"]) => void;
+  addVersion: (id: string, note: string) => void;
+  archiveProjects: (ids: string[]) => void;
+  deleteVersion: (projectId: string, versionId: string) => void;
+  restoreProjects: (ids: string[]) => void;
+  moveProjects: (ids: string[], vaultId: string) => void;
+  deleteProjects: (ids: string[]) => void;
+  saveType: (input: TypeInput) => void;
+  deleteType: (id: string) => void;
+  saveVault: (input: VaultInput) => void;
+  importProjects: (
+    vaultId: string,
+    folders: { name: string; files: string[]; versions: { label: string; files: string[] }[]; updatedAt: string }[],
+  ) => void;
+  deleteVault: (id: string) => void;
+  disableVault: (id: string) => void;
+  setWorkingFile: (id: string, file: string | null) => void;
+  toggleMember: (vaultId: string, userId: string) => void;
+  setRole: (id: string, role: Person["role"]) => void;
+  saveUser: (input: UserInput) => void;
+  deleteUser: (id: string) => void;
+  resetDemo: () => void;
+};
+
+function uid() {
+  if (typeof crypto !== "undefined" && "randomUUID" in crypto) return crypto.randomUUID();
+  return `id-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+}
+
+function actorOf(state: StudioState) {
+  return state.people.find((person) => person.id === state.sessionUserId) ?? null;
+}
+
+function requireAdmin(state: StudioState) {
+  const person = actorOf(state);
+  if (!person || person.role !== "admin") return null;
+  return person;
+}
+
+const seed = createSeed();
+
+export const useStudio = create<StudioState>()(
+  persist(
+    (set, get) => ({
+      ...seed,
+      hydrated: false,
+      sessionUserId: null,
+      view: "home",
+      filters: defaultFilters,
+      selecting: false,
+      selectedIds: [],
+      detailId: null,
+      filesProjectId: null,
+      modal: null,
+      toasts: [],
+
+      login: (userId, password) => {
+        const person = get().people.find((item) => item.id === userId);
+        if (!person || person.password !== password) return false;
+        set({
+          sessionUserId: person.id,
+          view: "home",
+          selecting: false,
+          selectedIds: [],
+          detailId: null,
+          modal: null,
+          filters: defaultFilters,
+        });
+        return true;
+      },
+
+      loginWithName: async (login, password, api) => {
+        if (api !== undefined) setServerUrl(api);
+        const url = getServerUrl();
+        const keepLook = get().settings;
+        if (url) {
+          try {
+            const result = await remoteLogin(login, password);
+            applyingRemote = true;
+            const people = result.state.people as StudioState["people"];
+            const projects = mergeRemoteProjects(result.state.projects as StudioState["projects"], get().projects);
+            const remoteVaults = result.state.vaults as StudioState["vaults"];
+            set({
+              people,
+              vaults: mergeVaults(remoteVaults, get().vaults),
+              types: withStorageType(result.state.types as StudioState["types"], keepLook.folderPattern),
+              projects,
+              settings: keepLook,
+              sessionUserId: result.user.id,
+              view: "home",
+              selecting: false,
+              selectedIds: [],
+              detailId: null,
+              modal: null,
+              filters: defaultFilters,
+            });
+            revision = result.state.revision;
+            rememberSync(get());
+            synced.vaults = remoteVaults.map((item) => wireItem("vaults", item));
+            applyingRemote = false;
+            void flushSync();
+            get().pushToast("Подключено к серверу");
+            return true;
+          } catch (error) {
+            get().pushToast(error instanceof Error ? error.message : "Сервер недоступен");
+            return false;
+          }
+        }
+        const person = get().people.find((item) => item.email.toLowerCase() === login.trim().toLowerCase());
+        return person ? get().login(person.id, password) : false;
+      },
+
+      connectServer: async (url) => {
+        setServerUrl(url);
+        get().pushToast(url ? "Адрес сервера сохранён" : "Сервер отключён");
+      },
+
+      logout: () => {
+        setToken("");
+        set({
+          sessionUserId: null,
+          detailId: null,
+          modal: null,
+          selecting: false,
+          selectedIds: [],
+        });
+      },
+
+      setView: (view) => set({ view }),
+      setFilter: (key, value) => set((state) => ({ filters: { ...state.filters, [key]: value } })),
+      clearFilters: () => set({ filters: defaultFilters }),
+      openVault: (vaultId) =>
+        set((state) => ({
+          view: "home",
+          filters: {
+            ...state.filters,
+            vaultId: state.filters.vaultId === vaultId ? "all" : vaultId,
+            status: "all",
+          },
+        })),
+      setSelecting: (on) => set({ selecting: on, selectedIds: on ? get().selectedIds : [] }),
+      toggleSelected: (id) =>
+        set((state) => ({
+          selectedIds: state.selectedIds.includes(id)
+            ? state.selectedIds.filter((item) => item !== id)
+            : [...state.selectedIds, id],
+        })),
+      selectMany: (ids) => set({ selecting: true, selectedIds: ids }),
+      setDetail: (id) => set({ detailId: id }),
+      openInFiles: (projectId) => set({ view: "files", filesProjectId: projectId, detailId: null, modal: null }),
+      setModal: (modal) => set({ modal }),
+      closeTransient: () => {
+        const state = get();
+        if (state.modal) {
+          set({ modal: null });
+          return;
+        }
+        if (state.detailId) {
+          set({ detailId: null });
+          return;
+        }
+        if (state.selecting) set({ selecting: false, selectedIds: [] });
+      },
+      pushToast: (text) => {
+        const id = uid();
+        set((state) => ({ toasts: [...state.toasts.slice(-2), { id, text }] }));
+        setTimeout(() => {
+          set((state) => ({ toasts: state.toasts.filter((toast) => toast.id !== id) }));
+        }, 2800);
+      },
+      toggleTheme: () =>
+        set((state) => ({
+          settings: {
+            ...state.settings,
+            theme: state.settings.theme === "dark" ? "light" : "dark",
+          },
+        })),
+      updateSettings: (patch) => {
+        const person = actorOf(get());
+        if (!person) return;
+        if (person.role !== "admin") {
+          const look: Partial<Settings> = {};
+          if (patch.theme) look.theme = patch.theme;
+          if (patch.accent) look.accent = patch.accent;
+          if (patch.customAccent) look.customAccent = patch.customAccent;
+          if (Object.keys(look).length) {
+            set((state) => ({ settings: { ...state.settings, ...look } }));
+          } else {
+            get().pushToast("Это меняет только администратор");
+          }
+          return;
+        }
+        set((state) => ({ settings: { ...state.settings, ...patch } }));
+      },
+      setPassword: (userId, password) => {
+        const me = actorOf(get());
+        if (!me) return;
+        if (me.role !== "admin" && me.id !== userId) return;
+        const next = password.trim();
+        if (next.length < 4) {
+          get().pushToast("Пароль короче 4 символов");
+          return;
+        }
+        set((state) => ({
+          people: state.people.map((person) =>
+            person.id === userId ? { ...person, password: next } : person,
+          ),
+        }));
+        get().pushToast("Пароль обновлён");
+      },
+
+      createProject: (input) => {
+        const state = get();
+        const user = actorOf(state);
+        const type = state.types.find((item) => item.id === input.typeId);
+        const vault = state.vaults.find((item) => item.id === input.vaultId);
+        const name = input.name.trim();
+        if (!user || !type || !vault) return;
+        if (!canSeeVault(user, vault)) {
+          get().pushToast("Нет доступа к этому хранилищу");
+          return;
+        }
+        if (!name) {
+          get().pushToast("Нужно название");
+          return;
+        }
+        const folder = uniqueFolder(
+          state.projects.filter((item) => item.vaultId === vault.id).map((item) => item.folderName),
+          applyPattern(
+            type.folderPattern || state.settings.folderPattern,
+            namingVars({
+              name,
+              typeName: type.name,
+              assignee: assigneeToken(state.people, input.assigneeIds),
+            }),
+          ),
+        );
+        const versioning = input.versioning ?? type.versioning;
+        const file = templateFileName(type.templateFile, name);
+        const files = projectFiles(name, file, versioning).map((item) => item.relative);
+        const now = new Date().toISOString();
+        const id = uid();
+        const project: Project = {
+          id,
+          name,
+          typeId: type.id,
+          vaultId: vault.id,
+          folderName: folder,
+          status: "draft",
+          createdAt: now,
+          updatedAt: now,
+          assigneeIds: input.assigneeIds,
+          cover: null,
+          coverSource: null,
+          archived: vault.kind === "archive",
+          versions: versioning
+            ? [{ id: uid(), label: "v01", createdAt: now, note: "Первая версия", files: ["note.txt"] }]
+            : [],
+          files,
+        };
+        set((current) => ({
+          projects: [project, ...current.projects],
+          view: "projects",
+          filters: { ...current.filters, vaultId: vault.id, status: "all", query: "" },
+          modal: null,
+          detailId: id,
+        }));
+        const canvas = input.canvas;
+        void materializeProject({
+          root: vault.path,
+          folder,
+          files: projectFiles(name, file, versioning),
+          canvas,
+        }).then(async (result) => {
+          if (!result.ok) {
+            get().pushToast(result.error ?? "Папка не создана");
+            return;
+          }
+          get().pushToast(result.mode === "download" ? "Папка скачана архивом" : "Папка создана");
+          if (get().settings.openOnCreate && get().settings.appEnabled?.[type.appId] !== false) {
+            const opened = await openInApp(get().settings.appPaths[type.appId], filePath(vault, project, file));
+            get().pushToast(opened.ok ? `Открыто в ${type.name}` : opened.error ?? "Не удалось открыть");
+          }
+        });
+      },
+
+      updateProject: (id, patch) => {
+        const state = get();
+        const user = actorOf(state);
+        const project = state.projects.find((item) => item.id === id);
+        const vault = state.vaults.find((item) => item.id === project?.vaultId);
+        if (!user || !project || !vault || !canSeeVault(user, vault)) return;
+        set((current) => ({
+          projects: current.projects.map((item) =>
+            item.id === id
+              ? {
+                  ...item,
+                  ...patch,
+                  name: patch.name?.trim() || item.name,
+                  updatedAt: new Date().toISOString(),
+                }
+              : item,
+          ),
+        }));
+      },
+
+      patchProjects: (ids, patch) => {
+        const user = actorOf(get());
+        if (!user || ids.length === 0) return;
+        const allow = new Set(ids);
+        set((current) => ({
+          projects: current.projects.map((item) => {
+            if (!allow.has(item.id)) return item;
+            const vault = current.vaults.find((entry) => entry.id === item.vaultId);
+            if (!vault || !canSeeVault(user, vault)) return item;
+            return { ...item, ...patch, updatedAt: new Date().toISOString() };
+          }),
+        }));
+      },
+
+      setCover: (id, cover, source) => {
+        set((state) => ({
+          projects: state.projects.map((item) =>
+            item.id === id
+              ? { ...item, cover, coverSource: source, updatedAt: new Date().toISOString() }
+              : item,
+          ),
+          modal: null,
+        }));
+        const text =
+          source === "auto"
+            ? "Кадр сохранён как обложка"
+            : source === "capture"
+              ? "Фрагмент стал обложкой"
+              : "Обложка обновлена";
+        get().pushToast(text);
+      },
+
+      addVersion: (id, note) => {
+        const state = get();
+        const project = state.projects.find((item) => item.id === id);
+        const type = state.types.find((item) => item.id === project?.typeId);
+        if (!project || !type) return;
+        if (!type.versioning) {
+          get().pushToast("Версии для этого типа выключены");
+          return;
+        }
+        const nn = String(project.versions.length + 1).padStart(2, "0");
+        const label = applyPattern(
+          type.versionPattern || "v{nn}",
+          namingVars({
+            name: project.name,
+            typeName: type.name,
+            assignee: assigneeToken(state.people, project.assigneeIds),
+            nn,
+          }),
+        );
+        const files = project.files.filter((file) => !file.startsWith("versions"));
+        const createdAt = new Date().toISOString();
+        const vault = state.vaults.find((item) => item.id === project.vaultId);
+        void copyVersion({
+          root: vault?.path ?? "",
+          folder: project.folderName,
+          label,
+          files,
+        }).then((result) => {
+          if (!result.ok) {
+            get().pushToast(result.error ?? "Не удалось скопировать файл");
+            return;
+          }
+          const copied = result.files ?? files.map((file) => `${label}\\${file.split(/[\\/]/).pop()}`);
+          set((current) => ({
+            projects: current.projects.map((item) =>
+              item.id === id
+                ? {
+                    ...item,
+                    updatedAt: createdAt,
+                    versions: [
+                      { id: uid(), label, createdAt, note: note.trim(), files: copied },
+                      ...item.versions,
+                    ],
+                  }
+                : item,
+            ),
+          }));
+          get().pushToast(`Версия ${label}: исходный файл скопирован`);
+        });
+      },
+
+      archiveProjects: (ids) => {
+        const state = get();
+        const user = actorOf(state);
+        if (!user) return;
+        const archivePath = state.settings.archivePath?.trim();
+        if (!archivePath) {
+          get().pushToast("Сначала выберите папку архива в Настройки → Папки");
+          get().setView("settings");
+          return;
+        }
+        void (async () => {
+          let done = 0;
+          for (const id of ids) {
+            const project = get().projects.find((item) => item.id === id);
+            const vault = get().vaults.find((item) => item.id === project?.vaultId);
+            if (!project || !vault) continue;
+            const moved = await moveFolder({ root: vault.path, folder: project.folderName, archive: archivePath });
+            if (!moved.ok) {
+              get().pushToast(moved.error ?? "Не удалось перенести в архив");
+              continue;
+            }
+            set((current) => {
+              const archiveVault =
+                current.vaults.find((item) => item.path.replaceAll("/", "\\") === archivePath.replaceAll("/", "\\")) ??
+                {
+                  id: uid(),
+                  name: "Архив",
+                  path: archivePath,
+                  kind: "archive" as const,
+                  tone: "lilac" as const,
+                  memberIds: current.people.map((person) => person.id),
+                };
+              return {
+                vaults: current.vaults.some((item) => item.id === archiveVault.id)
+                  ? current.vaults
+                  : [...current.vaults, archiveVault],
+                projects: current.projects.map((item) =>
+                  item.id === id
+                    ? {
+                        ...item,
+                        archived: true,
+                        vaultId: archiveVault.id,
+                        homeVaultId: vault.kind === "archive" ? item.homeVaultId : item.vaultId,
+                        updatedAt: new Date().toISOString(),
+                      }
+                    : item,
+                ),
+                selectedIds: [],
+                selecting: false,
+              };
+            });
+            done += 1;
+          }
+          get().pushToast(done ? "Проекты перенесены в архив" : "Ничего не перенесено");
+        })();
+      },
+
+      deleteVersion: (projectId, versionId) => {
+        set((state) => ({
+          projects: state.projects.map((project) =>
+            project.id === projectId
+              ? { ...project, versions: project.versions.filter((version) => version.id !== versionId) }
+              : project,
+          ),
+        }));
+        get().pushToast("Версия удалена");
+      },
+
+      restoreProjects: (ids) => {
+        const state = get();
+        const user = actorOf(state);
+        if (!user) return;
+        void (async () => {
+          let done = 0;
+          for (const id of ids) {
+            const project = get().projects.find((item) => item.id === id);
+            if (!project) continue;
+            const from = get().vaults.find((item) => item.id === project.vaultId);
+            const dest =
+              get().vaults.find((item) => item.id === project.homeVaultId && item.kind !== "archive" && !item.disabled) ??
+              get().vaults.find((item) => item.kind === "shared" && canSeeVault(user, item) && !item.disabled) ??
+              get().vaults.find((item) => item.kind !== "archive" && canSeeVault(user, item) && !item.disabled);
+            if (!dest) {
+              get().pushToast("Нет хранилища, куда вернуть проект");
+              continue;
+            }
+            const same =
+              from &&
+              from.path.replaceAll("/", "\\").replace(/\\+$/, "") === dest.path.replaceAll("/", "\\").replace(/\\+$/, "");
+            if (from && !same) {
+              const moved = await moveFolder({ root: from.path, folder: project.folderName, archive: dest.path });
+              if (!moved.ok) {
+                get().pushToast(moved.error ?? "Не удалось вырезать папку из архива");
+                continue;
+              }
+            }
+            const now = new Date().toISOString();
+            set((current) => ({
+              projects: current.projects.map((item) =>
+                item.id === id
+                  ? { ...item, archived: false, vaultId: dest.id, homeVaultId: undefined, updatedAt: now }
+                  : item,
+              ),
+              selectedIds: [],
+              selecting: false,
+            }));
+            done += 1;
+          }
+          get().pushToast(done ? "Проекты возвращены из архива" : "Ничего не возвращено");
+        })();
+      },
+
+      moveProjects: (ids, vaultId) => {
+        const state = get();
+        const user = actorOf(state);
+        const vault = state.vaults.find((item) => item.id === vaultId);
+        if (!user || !vault || !canSeeVault(user, vault)) {
+          get().pushToast("Нет доступа к хранилищу");
+          return;
+        }
+        void (async () => {
+          let done = 0;
+          for (const id of ids) {
+            const project = get().projects.find((item) => item.id === id);
+            if (!project) continue;
+            const from = get().vaults.find((item) => item.id === project.vaultId);
+            const same =
+              from &&
+              from.path.replaceAll("/", "\\").replace(/\\+$/, "") === vault.path.replaceAll("/", "\\").replace(/\\+$/, "");
+            if (from && from.id !== vault.id && !same) {
+              const moved = await moveFolder({ root: from.path, folder: project.folderName, archive: vault.path });
+              if (!moved.ok) {
+                get().pushToast(moved.error ?? "Не удалось перенести папку");
+                continue;
+              }
+            }
+            const now = new Date().toISOString();
+            set((current) => ({
+              projects: current.projects.map((item) =>
+                item.id === id
+                  ? {
+                      ...item,
+                      vaultId,
+                      archived: vault.kind === "archive",
+                      homeVaultId: vault.kind === "archive" ? item.homeVaultId ?? from?.id : undefined,
+                      updatedAt: now,
+                    }
+                  : item,
+              ),
+              modal: null,
+              selectedIds: [],
+              selecting: false,
+            }));
+            done += 1;
+          }
+          get().pushToast(
+            done ? (vault.kind === "archive" ? "Перенесено в архив" : "Проекты перемещены") : "Ничего не перенесено",
+          );
+        })();
+      },
+
+      deleteProjects: (ids) => {
+        set((state) => ({
+          projects: state.projects.filter((item) => !ids.includes(item.id)),
+          selectedIds: [],
+          selecting: false,
+          modal: null,
+          detailId: state.detailId && ids.includes(state.detailId) ? null : state.detailId,
+        }));
+        get().pushToast(ids.length > 1 ? "Проекты удалены" : "Проект удалён");
+      },
+
+      saveType: (input) => {
+        if (!requireAdmin(get())) {
+          get().pushToast("Типы настраивает администратор");
+          return;
+        }
+        const name = input.name.trim();
+        if (!name) {
+          get().pushToast("Нужно название типа");
+          return;
+        }
+        if (input.id === STORAGE_TYPE_ID) {
+          get().pushToast("Категорию «Хранилище» нельзя изменить");
+          return;
+        }
+        const templateFile = safeSegment(input.templateFile || "template");
+        const folderPattern = input.folderPattern.trim() || "{date}_{name}";
+        const versionPattern = input.versionPattern.trim() || "v{nn}";
+        set((state) => {
+          if (input.id && state.types.some((item) => item.id === input.id)) {
+            return {
+              types: state.types.map((item) =>
+                item.id === input.id
+                  ? { ...item, ...input, name, templateFile, folderPattern, versionPattern }
+                  : item,
+              ),
+              modal: null,
+            };
+          }
+          return {
+            types: [
+              ...state.types,
+              {
+                id: uid(),
+                name,
+                appId: input.appId,
+                templateFile,
+                tone: input.tone,
+                folderPattern,
+                versioning: input.versioning,
+                versionPattern,
+              },
+            ],
+            modal: null,
+          };
+        });
+        get().pushToast("Тип сохранён");
+      },
+
+      deleteType: (id) => {
+        if (!requireAdmin(get())) return;
+        if (id === STORAGE_TYPE_ID) {
+          get().pushToast("Категорию «Хранилище» нельзя удалить");
+          return;
+        }
+        if (get().projects.some((item) => item.typeId === id)) {
+          get().pushToast("Сначала уберите проекты этого типа");
+          return;
+        }
+        set((state) => ({
+          types: state.types.filter((item) => item.id !== id),
+          modal: null,
+        }));
+      },
+
+      saveVault: (input) => {
+        if (!requireAdmin(get())) {
+          get().pushToast("Хранилища подключает администратор");
+          return;
+        }
+        let path = "";
+        try {
+          path = normalizeVaultPath(input.path);
+        } catch (error) {
+          get().pushToast(error instanceof Error ? error.message : "Некорректный путь");
+          return;
+        }
+        const name = input.name.trim();
+        if (!name) {
+          get().pushToast("Нужно название");
+          return;
+        }
+        if (get().vaults.some((item) => item.path === path && item.id !== input.id)) {
+          get().pushToast("Такая папка уже подключена");
+          return;
+        }
+        const memberIds = input.memberIds.filter((id) => get().people.some((person) => person.id === id));
+        set((state) => {
+          if (input.id && state.vaults.some((item) => item.id === input.id)) {
+            return {
+              vaults: state.vaults.map((item) =>
+                item.id === input.id ? { ...item, name, path, kind: input.kind, tone: input.tone, memberIds } : item,
+              ),
+              modal: null,
+            };
+          }
+          return {
+            vaults: [
+              ...state.vaults,
+              { id: uid(), name, path, kind: input.kind, tone: input.tone, memberIds },
+            ],
+            modal: null,
+          };
+        });
+        get().pushToast("Хранилище сохранено");
+      },
+
+      importProjects: (vaultId, folders) => {
+        const state = get();
+        const user = actorOf(state);
+        const vault = state.vaults.find((item) => item.id === vaultId);
+        if (!user || !vault || !canSeeVault(user, vault)) return;
+        const existing = new Set(
+          state.projects.filter((item) => item.vaultId === vaultId).map((item) => item.folderName),
+        );
+        const types = [...state.types];
+        const ensureType = (appId: keyof typeof APP_META) => {
+          const found = types.find((item) => item.appId === appId);
+          if (found) return found;
+          const meta = APP_META[appId];
+          const createdType = {
+            id: uid(),
+            name: meta.label,
+            appId,
+            templateFile: `project${meta.ext}`,
+            tone: "sky" as const,
+            folderPattern: state.settings.folderPattern,
+            versioning: true,
+            versionPattern: "v{n}",
+          };
+          types.push(createdType);
+          return createdType;
+        };
+        const created: Project[] = [];
+        let skipped = 0;
+        for (const folder of folders) {
+          if (existing.has(folder.name)) {
+            skipped += 1;
+            continue;
+          }
+          const match = Object.entries(APP_META).find(([, meta]) =>
+            folder.files.some((file) => file.toLowerCase().endsWith(meta.ext)),
+          );
+          const appId = (match?.[0] ?? "photoshop") as keyof typeof APP_META;
+          const hasWork = Boolean(detectWorkingFile(folder.files));
+          if (!hasWork && !types.some((item) => item.id === STORAGE_TYPE_ID)) {
+            types.push(storageType(state.settings.folderPattern));
+          }
+          const type = hasWork
+            ? ensureType(appId)
+            : types.find((item) => item.id === STORAGE_TYPE_ID) ?? storageType(state.settings.folderPattern);
+          const main = detectWorkingFile(folder.files);
+          const versions = [...folder.versions].reverse().map((version) => ({
+            id: uid(),
+            label: version.label,
+            createdAt: folder.updatedAt,
+            note: "Импортировано",
+            files: version.files,
+          }));
+          created.push({
+            id: uid(),
+            name: folder.name.replace(/_/g, " "),
+            typeId: type.id,
+            vaultId,
+            folderName: folder.name,
+            status: "progress",
+            createdAt: folder.updatedAt,
+            updatedAt: folder.updatedAt,
+            assigneeIds: [user.id],
+            cover: null,
+            coverSource: null,
+            archived: vault.kind === "archive",
+            versions,
+            files: folder.files.length ? folder.files : [main ?? "file.txt"],
+            workingFile: main,
+          });
+        }
+        if (created.length === 0) {
+          get().pushToast(skipped ? "Эти папки уже импортированы" : "Новых папок не найдено");
+          return;
+        }
+        set((current) => ({
+          types,
+          projects: [...created, ...current.projects],
+          modal: null,
+          view: "home",
+          filters: { ...current.filters, vaultId, status: "all" },
+        }));
+        get().pushToast(`Импортировано: ${created.length}`);
+      },
+
+      deleteVault: (id) => {
+        if (!requireAdmin(get())) return;
+        set((state) => ({
+          vaults: state.vaults.filter((item) => item.id !== id),
+          projects: state.projects.filter((item) => item.vaultId !== id),
+          modal: null,
+          filters: state.filters.vaultId === id ? { ...state.filters, vaultId: "all" } : state.filters,
+        }));
+        get().pushToast("Хранилище удалено");
+      },
+
+      disableVault: (id) => {
+        if (!requireAdmin(get())) return;
+        set((state) => ({
+          vaults: state.vaults.map((vault) =>
+            vault.id === id ? { ...vault, disabled: !vault.disabled } : vault,
+          ),
+          filters: state.filters.vaultId === id ? { ...state.filters, vaultId: "all" } : state.filters,
+        }));
+        const next = get().vaults.find((vault) => vault.id === id);
+        get().pushToast(next?.disabled ? "Хранилище отключено" : "Хранилище включено");
+      },
+
+      setWorkingFile: (id, file) => {
+        set((state) => {
+          const types = withStorageType(state.types, state.settings.folderPattern);
+          return {
+            types,
+            projects: state.projects.map((project) => {
+              if (project.id !== id) return project;
+              const nextFile = file;
+              const appId = (Object.entries(APP_META).find(([, meta]) =>
+                (nextFile ?? "").toLowerCase().endsWith(meta.ext),
+              )?.[0] ?? null) as keyof typeof APP_META | null;
+              const typeId = nextFile && appId
+                ? types.find((item) => item.appId === appId && item.id !== STORAGE_TYPE_ID)?.id ?? project.typeId
+                : STORAGE_TYPE_ID;
+              return { ...project, workingFile: nextFile, typeId, updatedAt: new Date().toISOString() };
+            }),
+            modal: null,
+          };
+        });
+        get().pushToast(file ? "Рабочий файл выбран" : "Файл перенесён в «Хранилище»");
+      },
+
+      toggleMember: (vaultId, userId) => {
+        if (!requireAdmin(get())) return;
+        set((state) => ({
+          vaults: state.vaults.map((vault) => {
+            if (vault.id !== vaultId) return vault;
+            const has = vault.memberIds.includes(userId);
+            return {
+              ...vault,
+              memberIds: has
+                ? vault.memberIds.filter((id) => id !== userId)
+                : [...vault.memberIds, userId],
+            };
+          }),
+        }));
+      },
+
+      setRole: (id, role) => {
+        const state = get();
+        if (!requireAdmin(state)) return;
+        const target = state.people.find((person) => person.id === id);
+        if (!target) return;
+        if (target.role === "admin" && role !== "admin") {
+          const admins = state.people.filter((person) => person.role === "admin").length;
+          if (admins <= 1) {
+            get().pushToast("Нужен хотя бы один администратор");
+            return;
+          }
+        }
+        set((current) => ({
+          people: current.people.map((person) => (person.id === id ? { ...person, role } : person)),
+        }));
+      },
+
+      saveUser: (input) => {
+        if (!requireAdmin(get())) {
+          get().pushToast("Людей добавляет администратор");
+          return;
+        }
+        const name = input.name.trim();
+        const email = input.email.trim().toLowerCase();
+        const title = input.title.trim() || "Участник";
+        if (!name) {
+          get().pushToast("Нужно имя");
+          return;
+        }
+        if (!email) {
+          get().pushToast("Нужен логин");
+          return;
+        }
+        const existing = input.id ? get().people.find((person) => person.id === input.id) : undefined;
+        if (get().people.some((person) => person.email === email && person.id !== input.id)) {
+          get().pushToast("Такой логин уже есть");
+          return;
+        }
+        const password = (input.password ?? "").trim();
+        if (!existing && password.length < 4) {
+          get().pushToast("Пароль короче 4 символов");
+          return;
+        }
+        if (existing?.role === "admin" && input.role !== "admin") {
+          const admins = get().people.filter((person) => person.role === "admin").length;
+          if (admins <= 1) {
+            get().pushToast("Нужен хотя бы один администратор");
+            return;
+          }
+        }
+        const id = existing?.id ?? uid();
+        const person: Person = {
+          id,
+          name,
+          email,
+          title,
+          role: input.role,
+          tone: input.tone,
+          password: password || existing?.password || "atelier",
+        };
+        set((state) => ({
+          people: existing
+            ? state.people.map((item) => (item.id === id ? person : item))
+            : [...state.people, person],
+          vaults: state.vaults.map((vault) => {
+            const should = input.vaultIds.includes(vault.id);
+            const has = vault.memberIds.includes(id);
+            if (should && !has) return { ...vault, memberIds: [...vault.memberIds, id] };
+            if (!should && has) return { ...vault, memberIds: vault.memberIds.filter((item) => item !== id) };
+            return vault;
+          }),
+          modal: null,
+        }));
+        get().pushToast(existing ? "Профиль обновлён" : "Человек добавлен");
+      },
+
+      deleteUser: (id) => {
+        const state = get();
+        const me = requireAdmin(state);
+        if (!me) return;
+        if (me.id === id) {
+          get().pushToast("Нельзя удалить себя");
+          return;
+        }
+        const target = state.people.find((person) => person.id === id);
+        if (!target) return;
+        if (target.role === "admin" && state.people.filter((person) => person.role === "admin").length <= 1) {
+          get().pushToast("Нужен хотя бы один администратор");
+          return;
+        }
+        set((current) => ({
+          people: current.people.filter((person) => person.id !== id),
+          vaults: current.vaults.map((vault) => ({
+            ...vault,
+            memberIds: vault.memberIds.filter((item) => item !== id),
+          })),
+          projects: current.projects.map((project) => ({
+            ...project,
+            assigneeIds: project.assigneeIds.filter((item) => item !== id),
+          })),
+          filters:
+            current.filters.assigneeId === id
+              ? { ...current.filters, assigneeId: "all" }
+              : current.filters,
+          modal: null,
+        }));
+        get().pushToast("Человек удалён из студии");
+      },
+
+      resetDemo: () => {
+        const fresh = createSeed();
+        const session = get().sessionUserId;
+        set({
+          ...fresh,
+          sessionUserId: session && fresh.people.some((person) => person.id === session) ? session : "u-alina",
+          filters: defaultFilters,
+          view: "home",
+          selecting: false,
+          selectedIds: [],
+          detailId: null,
+          modal: null,
+        });
+        get().pushToast("Демо-стол восстановлен");
+      },
+    }),
+    {
+      name: "manager-cm",
+      storage: createJSONStorage(() => deskStorage),
+      skipHydration: true,
+      partialize: (state) => ({
+        schemaVersion: 1,
+        people: state.people,
+        vaults: state.vaults,
+        types: state.types,
+        projects: state.projects,
+        settings: state.settings,
+      }),
+      merge: (persisted, current) => {
+        const saved = persisted as Partial<StudioState> & { schemaVersion?: number };
+        if (!saved || saved.schemaVersion !== 1 || !Array.isArray(saved.projects)) return current;
+        return {
+          ...current,
+          people: saved.people ?? current.people,
+          vaults: saved.vaults ?? current.vaults,
+          types: withStorageType(saved.types ?? current.types, current.settings.folderPattern),
+          projects: (saved.projects as StudioState["projects"]).map((project) =>
+            withoutWorkingFile(project) ? { ...project, typeId: STORAGE_TYPE_ID } : project,
+          ),
+          settings: { ...current.settings, ...saved.settings },
+          sessionUserId: null,
+        };
+      },
+    },
+  ),
+);
+
+let applyingRemote = false;
+let revision = 0;
+let pushTimer: ReturnType<typeof setTimeout> | undefined;
+let synced: Record<"people" | "vaults" | "types" | "projects", Array<{ id: string }>> = {
+  people: [],
+  vaults: [],
+  types: [],
+  projects: [],
+};
+
+function wireItem(bucket: SyncOp["bucket"], item: { id: string; cover?: string | null; coverSource?: string | null; password?: string }) {
+  if (bucket === "people") {
+    const { password: _password, ...rest } = item;
+    return rest;
+  }
+  if (bucket === "projects" && item.cover?.startsWith("data:")) {
+    return { ...item, cover: null, coverSource: null };
+  }
+  return item;
+}
+
+function rememberSync(state: StudioState) {
+  synced = {
+    people: state.people.map((item) => wireItem("people", item)),
+    vaults: state.vaults.map((item) => wireItem("vaults", item)),
+    types: state.types.map((item) => wireItem("types", item)),
+    projects: state.projects.map((item) => wireItem("projects", item)),
+  };
+}
+
+function diffBucket(bucket: SyncOp["bucket"], current: Array<{ id: string }>): SyncOp[] {
+  const previous = synced[bucket];
+  const ops: SyncOp[] = [];
+  const seen = new Set<string>();
+  for (const item of current) {
+    seen.add(item.id);
+    const next = wireItem(bucket, item);
+    const prev = previous.find((entry) => entry.id === item.id);
+    if (!prev || JSON.stringify(prev) !== JSON.stringify(next)) {
+      ops.push({ kind: "put", bucket, id: item.id, value: next });
+    }
+  }
+  for (const item of previous) {
+    if (!seen.has(item.id)) ops.push({ kind: "del", bucket, id: item.id });
+  }
+  return ops;
+}
+
+function collectOps(state: StudioState): SyncOp[] {
+  return [
+    ...diffBucket("people", state.people),
+    ...diffBucket("vaults", state.vaults),
+    ...diffBucket("types", state.types),
+    ...diffBucket("projects", state.projects),
+  ];
+}
+
+function applySyncedOp(op: SyncOp) {
+  const list = synced[op.bucket];
+  if (op.kind === "del") {
+    synced[op.bucket] = list.filter((item) => item.id !== op.id);
+    return;
+  }
+  const value = (op.value ?? { id: op.id }) as { id: string };
+  const index = list.findIndex((item) => item.id === op.id);
+  if (index >= 0) list[index] = value;
+  else list.push(value);
+}
+
+function applyRemoteOp(op: SyncOp) {
+  useStudio.setState((state) => {
+    const list = state[op.bucket];
+    if (op.kind === "del") return { [op.bucket]: list.filter((item) => item.id !== op.id) };
+    const incoming = (op.value ?? { id: op.id }) as (typeof list)[number];
+    const previous = list.find((item) => item.id === op.id);
+    const value =
+      op.bucket === "projects"
+        ? mergeRemoteProjects([incoming as StudioState["projects"][number]], previous ? [previous as StudioState["projects"][number]] : [])[0]
+        : incoming;
+    const index = list.findIndex((item) => item.id === op.id);
+    const next = index >= 0 ? list.map((item, itemIndex) => (itemIndex === index ? value : item)) : [...list, value];
+    return { [op.bucket]: next };
+  });
+  applySyncedOp(op);
+}
+
+async function flushSync() {
+  const state = useStudio.getState();
+  if (!getServerUrl() || !state.sessionUserId) return;
+  const ops = collectOps(state);
+  if (!ops.length) return;
+  try {
+    const result = await syncChanges(revision, ops);
+    if (result.reset && result.state) {
+      applyingRemote = true;
+      const local = useStudio.getState();
+      const remoteVaults = result.state.vaults as StudioState["vaults"];
+      useStudio.setState({
+        people: result.state.people as StudioState["people"],
+        vaults: mergeVaults(remoteVaults, local.vaults),
+        types: withStorageType(result.state.types as StudioState["types"], local.settings.folderPattern),
+        projects: mergeRemoteProjects(result.state.projects as StudioState["projects"], local.projects),
+        settings: local.settings,
+      });
+      revision = result.revision;
+      rememberSync(useStudio.getState());
+      synced.vaults = remoteVaults.map((item) => wireItem("vaults", item));
+      applyingRemote = false;
+      void flushSync();
+      return;
+    }
+    applyingRemote = true;
+    for (const op of result.ops ?? []) applyRemoteOp(op);
+    for (const op of ops) applySyncedOp(op);
+    revision = result.revision;
+    applyingRemote = false;
+  } catch {
+    useStudio.getState().pushToast("Не удалось сохранить на сервер");
+  }
+}
+
+useStudio.subscribe((state, prev) => {
+  if (applyingRemote || !getServerUrl() || !state.sessionUserId) return;
+  if (
+    state.people === prev.people &&
+    state.vaults === prev.vaults &&
+    state.types === prev.types &&
+    state.projects === prev.projects
+  ) {
+    return;
+  }
+  clearTimeout(pushTimer);
+  pushTimer = setTimeout(() => {
+    void flushSync();
+  }, 400);
+});
+
+setInterval(() => {
+  const state = useStudio.getState();
+  if (!getServerUrl() || !state.sessionUserId || pushTimer) return;
+  void syncChanges(revision, [])
+    .then((result) => {
+      if (result.reset && result.state) {
+        applyingRemote = true;
+        const local = useStudio.getState();
+        const remoteVaults = result.state.vaults as StudioState["vaults"];
+        useStudio.setState({
+          people: result.state.people as StudioState["people"],
+          vaults: mergeVaults(remoteVaults, local.vaults),
+          types: withStorageType(result.state.types as StudioState["types"], local.settings.folderPattern),
+          projects: mergeRemoteProjects(result.state.projects as StudioState["projects"], local.projects),
+          settings: local.settings,
+        });
+        revision = result.revision;
+        rememberSync(useStudio.getState());
+        synced.vaults = remoteVaults.map((item) => wireItem("vaults", item));
+        applyingRemote = false;
+        void flushSync();
+        return;
+      }
+      if (!result.ops?.length) {
+        revision = result.revision;
+        return;
+      }
+      applyingRemote = true;
+      for (const op of result.ops) applyRemoteOp(op);
+      revision = result.revision;
+      applyingRemote = false;
+    })
+    .catch(() => undefined);
+}, 5000);
+
+export function useSessionUser() {
+  const id = useStudio((state) => state.sessionUserId);
+  const people = useStudio((state) => state.people);
+  return people.find((person) => person.id === id) ?? null;
+}
+
+export function useVisibleProjects() {
+  const projects = useStudio((state) => state.projects);
+  const vaults = useStudio((state) => state.vaults);
+  const types = useStudio((state) => state.types);
+  const people = useStudio((state) => state.people);
+  const filters = useStudio((state) => state.filters);
+  const user = useSessionUser();
+  if (!user) return [];
+  const allowed = new Set(vaults.filter((vault) => canSeeVault(user, vault)).map((vault) => vault.id));
+  const matched = projects.filter(
+    (project) => allowed.has(project.vaultId) && matchProject(project, filters, vaults, types, people),
+  );
+  return sortProjects(matched, filters.sort);
+}

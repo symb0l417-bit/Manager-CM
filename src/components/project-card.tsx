@@ -1,0 +1,135 @@
+import { useState } from "react";
+import { ArrowUpRight, Check, PackageOpen } from "lucide-react";
+import { cn } from "@/lib/cn";
+import { detectWorkingFile, formatSmart, statusClass, statusLabel, toneBg, typeLabel, workingCandidates } from "@/lib/format";
+import { fileToCover } from "@/lib/media";
+import { useStudio } from "@/lib/store";
+import type { Project } from "@/lib/types";
+import { AppGlyph, AvatarStack } from "@/components/ui";
+
+export function ProjectCard({ project }: { project: Project }) {
+  const people = useStudio((state) => state.people);
+  const types = useStudio((state) => state.types);
+  const vaults = useStudio((state) => state.vaults);
+  const selecting = useStudio((state) => state.selecting);
+  const selected = useStudio((state) => state.selectedIds.includes(project.id));
+  const toggleSelected = useStudio((state) => state.toggleSelected);
+  const setDetail = useStudio((state) => state.setDetail);
+  const setModal = useStudio((state) => state.setModal);
+  const setCover = useStudio((state) => state.setCover);
+  const pushToast = useStudio((state) => state.pushToast);
+  const [hot, setHot] = useState(false);
+  const type = types.find((item) => item.id === project.typeId);
+  const vault = vaults.find((item) => item.id === project.vaultId);
+  const assignees = project.assigneeIds
+    .map((id) => people.find((person) => person.id === id))
+    .filter((person) => person !== undefined);
+  const latest = project.versions[0];
+  const candidates = workingCandidates(project.files);
+  const working = project.workingFile ?? detectWorkingFile(project.files);
+
+  async function take(file?: File) {
+    if (!file) return;
+    try {
+      const cover = await fileToCover(file);
+      setCover(project.id, cover, "upload");
+    } catch (error) {
+      pushToast(error instanceof Error ? error.message : "Не удалось загрузить");
+    }
+  }
+
+  return (
+    <article
+      className={cn(
+        "card-lift relative overflow-hidden rounded-[1.6rem] border border-line bg-surface shadow-soft",
+        selected && "ring-2 ring-sky",
+        hot && "ring-2 ring-peach",
+      )}
+      onDragOver={(event) => {
+        if (![...event.dataTransfer.types].includes("Files")) return;
+        event.preventDefault();
+        setHot(true);
+      }}
+      onDragLeave={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setHot(false);
+      }}
+      onDrop={(event) => {
+        event.preventDefault();
+        setHot(false);
+        void take(event.dataTransfer.files?.[0]);
+      }}
+    >
+      <button
+        type="button"
+        onClick={() => (selecting ? toggleSelected(project.id) : setDetail(project.id))}
+        className="block w-full text-left"
+      >
+        <div className="relative aspect-[16/9] bg-surface-2">
+          {project.cover ? (
+            <img src={project.cover} alt={project.name} className="h-full w-full object-cover" draggable={false} />
+          ) : (
+            <div className={cn("flex h-full items-end p-4", type ? toneBg[type.tone] : "bg-surface-2")}>
+              <span className="text-sm font-semibold">{type?.name ?? "Без обложки"}</span>
+            </div>
+          )}
+          <span className={cn("absolute top-3 left-3 rounded-full px-2.5 py-1 text-xs font-semibold", project.archived ? "chip-photo" : statusClass(project.status))}>
+            {project.archived ? "Архив" : statusLabel(project.status)}
+          </span>
+          {selecting && (
+            <span className={cn("absolute right-3 bottom-3 grid size-7 place-items-center rounded-full", selected ? "bg-ink text-bg" : "border border-paper bg-ink-fixed text-paper")}>
+              {selected && <Check className="size-4" strokeWidth={2} />}
+            </span>
+          )}
+        </div>
+        <div className="space-y-3 p-4">
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <h3 className="truncate text-lg font-semibold leading-tight">{project.name}</h3>
+              <p className="mt-1 text-sm text-muted">{vault?.name ?? "Хранилище"}</p>
+            </div>
+            {type && (
+              <span className={cn("grid size-10 shrink-0 place-items-center rounded-2xl", toneBg[type.tone])}>
+                <AppGlyph id={type.appId} className="size-4" />
+              </span>
+            )}
+          </div>
+          <div className="flex items-center justify-between gap-2 text-xs text-muted">
+            <span>{type ? typeLabel(type) : "Проект"}</span>
+            <span>{latest ? latest.label : "без версий"}</span>
+            <span>{formatSmart(project.updatedAt)}</span>
+          </div>
+          <AvatarStack people={assignees} />
+        </div>
+      </button>
+      <button
+        type="button"
+        title={candidates.length === 0 ? "В папке нет рабочего файла" : working ? working : "Выберите рабочий файл"}
+        onClick={() => candidates.length > 0 && setModal({ kind: "working", projectId: project.id })}
+        className="absolute top-3 right-3 grid size-9 place-items-center rounded-full bg-surface text-ink shadow-soft"
+      >
+        {candidates.length === 0 ? (
+          <PackageOpen className="size-4 text-muted" />
+        ) : working ? (
+          <AppGlyph id={type?.appId ?? "photoshop"} className="size-4" />
+        ) : (
+          <span className="text-sm font-bold text-danger">!</span>
+        )}
+      </button>
+      {selecting && (
+        <button
+          type="button"
+          aria-label={`Открыть ${project.name}`}
+          onClick={() => setDetail(project.id)}
+          className="absolute top-5 right-3 grid size-9 place-items-center rounded-full chip-photo"
+        >
+          <ArrowUpRight className="size-4" />
+        </button>
+      )}
+      {hot && (
+        <div className="scrim absolute inset-0 grid place-items-center text-sm font-semibold text-paper">
+          Отпустите изображение
+        </div>
+      )}
+    </article>
+  );
+}

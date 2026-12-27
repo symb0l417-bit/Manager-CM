@@ -1,0 +1,112 @@
+import type { Tone } from "@/lib/types";
+
+const TONE_HEX: Record<Tone, string> = {
+  sky: "#5e97c8",
+  lilac: "#a78bc4",
+  peach: "#e09a72",
+  mint: "#6eae96",
+};
+
+export function loadImage(src: string) {
+  return new Promise<HTMLImageElement>((resolve, reject) => {
+    const image = new Image();
+    image.onload = () => resolve(image);
+    image.onerror = () => reject(new Error("Не удалось прочитать изображение"));
+    image.src = src;
+  });
+}
+
+function drawCover(
+  ctx: CanvasRenderingContext2D,
+  image: HTMLImageElement,
+  width: number,
+  height: number,
+  jitter = 0,
+) {
+  const scale = Math.max(width / image.width, height / image.height);
+  const dw = image.width * scale;
+  const dh = image.height * scale;
+  ctx.drawImage(image, (width - dw) / 2 + jitter, (height - dh) / 2 + jitter * 0.35, dw, dh);
+}
+
+function paintFallback(ctx: CanvasRenderingContext2D, tone: Tone) {
+  const hex = TONE_HEX[tone];
+  ctx.fillStyle = "#f7f3ed";
+  ctx.fillRect(0, 0, COVER_W, COVER_H);
+  ctx.fillStyle = hex;
+  ctx.fillRect(24, 44, 140, 200);
+  ctx.fillStyle = "#fffdf8";
+  ctx.fillRect(128, 28, 240, 140);
+  ctx.beginPath();
+  ctx.fillStyle = hex;
+  ctx.arc(300, 224, 44, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+const COVER_W = 400;
+const COVER_H = 300;
+
+export async function fitCover(src: string) {
+  if (!src.startsWith("data:")) return src;
+  const image = await loadImage(src);
+  if (image.width === COVER_W && image.height === COVER_H) return src;
+  const canvas = document.createElement("canvas");
+  canvas.width = COVER_W;
+  canvas.height = COVER_H;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return src;
+  drawCover(ctx, image, COVER_W, COVER_H);
+  return canvas.toDataURL("image/jpeg", 0.8);
+}
+
+export async function fileToCover(file: File) {
+  if (!file.type.startsWith("image/")) throw new Error("Нужен файл изображения");
+  if (file.size > 12_000_000) throw new Error("Файл больше 12 МБ");
+  const data = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(new Error("Не удалось прочитать файл"));
+    reader.readAsDataURL(file);
+  });
+  return fitCover(data);
+}
+
+export async function renderAutoExport(src: string | null, tone: Tone) {
+  const canvas = document.createElement("canvas");
+  canvas.width = 200;
+  canvas.height = 150;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) throw new Error("Холст недоступен");
+  ctx.fillStyle = "#f3efe8";
+  ctx.fillRect(0, 0, 200, 150);
+  const jitter = (Date.now() % 8) - 4;
+  if (src) {
+    try {
+      const image = await loadImage(src);
+      drawCover(ctx, image, 200, 150, jitter);
+    } catch {
+      paintFallback(ctx, tone);
+    }
+  } else {
+    paintFallback(ctx, tone);
+  }
+  return canvas.toDataURL("image/jpeg", 0.8);
+}
+
+export function cropToJpeg(
+  source: HTMLCanvasElement,
+  rect: { x: number; y: number; w: number; h: number },
+) {
+  const canvas = document.createElement("canvas");
+  const width = Math.max(1, Math.round(rect.w));
+  const height = Math.max(1, Math.round(rect.h));
+  canvas.width = COVER_W;
+  canvas.height = COVER_H;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return source.toDataURL("image/jpeg", 0.8);
+  const scale = Math.max(COVER_W / width, COVER_H / height);
+  const dw = width * scale;
+  const dh = height * scale;
+  ctx.drawImage(source, rect.x, rect.y, width, height, (COVER_W - dw) / 2, (COVER_H - dh) / 2, dw, dh);
+  return canvas.toDataURL("image/jpeg", 0.8);
+}

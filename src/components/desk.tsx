@@ -1,0 +1,171 @@
+import { useEffect, useLayoutEffect } from "react";
+import { applyAccent, statusLabel } from "@/lib/format";
+import { fitCover } from "@/lib/media";
+import { useStudio, useSessionUser } from "@/lib/store";
+import { LoginScreen } from "@/components/login-screen";
+import { Sidebar, MobileNav } from "@/components/sidebar";
+import { Topbar } from "@/components/topbar";
+import { HomeView } from "@/components/home-view";
+import { ProjectsView } from "@/components/projects-view";
+import { FilesView } from "@/components/files-view";
+import { StorageView } from "@/components/storage-view";
+import { SettingsView } from "@/components/settings-view";
+import { ProjectDrawer } from "@/components/drawer";
+import { Modals } from "@/components/dialogs";
+import type { Status } from "@/lib/types";
+
+const TITLES = {
+  home: "Главная",
+  projects: "Проекты",
+  storage: "Хранилища",
+  files: "Файлы",
+  settings: "Настройки",
+} as const;
+
+export function Desk() {
+  const theme = useStudio((state) => state.settings.theme);
+  const accent = useStudio((state) => state.settings.accent ?? "sky");
+  const customAccent = useStudio((state) => state.settings.customAccent);
+  const view = useStudio((state) => state.view);
+  const user = useSessionUser();
+  const people = useStudio((state) => state.people);
+  const selectedIds = useStudio((state) => state.selectedIds);
+  const setModal = useStudio((state) => state.setModal);
+  const archiveProjects = useStudio((state) => state.archiveProjects);
+  const patchProjects = useStudio((state) => state.patchProjects);
+  const setSelecting = useStudio((state) => state.setSelecting);
+  const closeTransient = useStudio((state) => state.closeTransient);
+  const hydrated = useStudio((state) => state.hydrated);
+
+  useEffect(() => {
+    let live = true;
+    void useStudio.persist.rehydrate().finally(() => {
+      if (live) useStudio.setState({ hydrated: true });
+    });
+    return () => {
+      live = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    let cancelled = false;
+    const projects = useStudio.getState().projects.filter((project) => project.cover?.startsWith("data:"));
+    void (async () => {
+      const next = new Map<string, string>();
+      for (const project of projects) {
+        if (!project.cover) continue;
+        const fitted = await fitCover(project.cover);
+        if (fitted !== project.cover) next.set(project.id, fitted);
+      }
+      if (cancelled || next.size === 0) return;
+      useStudio.setState((state) => ({
+        projects: state.projects.map((project) =>
+          next.has(project.id) ? { ...project, cover: next.get(project.id) ?? project.cover } : project,
+        ),
+      }));
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [hydrated]);
+
+  useLayoutEffect(() => {
+    document.documentElement.classList.toggle("dark", theme === "dark");
+    applyAccent(accent, customAccent, theme === "dark");
+  }, [theme, accent, customAccent]);
+
+  useEffect(() => {
+    if (!user) return;
+    document.title = `Менеджер ЦМ — ${TITLES[view]}`;
+  }, [view, user]);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      const tag = (event.target as HTMLElement | null)?.tagName;
+      if (event.key === "/" && tag !== "INPUT" && tag !== "TEXTAREA" && tag !== "SELECT") {
+        event.preventDefault();
+        document.getElementById("desk-search")?.focus();
+      }
+      if (event.key === "Escape") closeTransient();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [closeTransient]);
+
+  if (!user) return <LoginScreen />;
+
+  return (
+    <div className="flex h-dvh overflow-hidden bg-bg text-ink">
+      <Sidebar />
+      <div className="flex min-w-0 flex-1 flex-col">
+        <Topbar />
+        <main key={view} className="anim-view min-h-0 flex-1 overflow-y-auto px-4 pb-24 md:px-6 md:pb-28">
+          {view === "home" && <HomeView />}
+          {view === "projects" && <ProjectsView />}
+          {view === "files" && <FilesView />}
+          {view === "storage" && <StorageView />}
+          {view === "settings" && <SettingsView />}
+        </main>
+      </div>
+      <MobileNav />
+      {selectedIds.length > 0 && (
+        <div className="z-bulk pointer-events-none fixed inset-x-0 bottom-20 flex justify-center px-4 md:bottom-6">
+          <div className="anim-bulk pointer-events-auto flex max-w-full flex-wrap items-center justify-center gap-1 rounded-3xl bg-ink px-2 py-2 text-bg shadow-soft">
+            <span className="px-2 text-sm font-semibold tabular-nums">{selectedIds.length}</span>
+            <select
+              aria-label="Статус выбранных"
+              className="h-9 rounded-full bg-white/15 px-3 text-sm"
+              defaultValue=""
+              onChange={(event) => {
+                const status = event.target.value as Status;
+                if (!status) return;
+                patchProjects(selectedIds, { status });
+                event.target.value = "";
+              }}
+            >
+              <option value="">Статус</option>
+              {(["draft", "progress", "review", "done"] as Status[]).map((status) => (
+                <option key={status} value={status}>
+                  {statusLabel(status)}
+                </option>
+              ))}
+            </select>
+            <select
+              aria-label="Исполнитель выбранных"
+              className="h-9 max-w-40 rounded-full bg-white/15 px-3 text-sm"
+              defaultValue=""
+              onChange={(event) => {
+                const assigneeId = event.target.value;
+                if (!assigneeId) return;
+                patchProjects(selectedIds, { assigneeIds: [assigneeId] });
+                event.target.value = "";
+              }}
+            >
+              <option value="">Исполнитель</option>
+              {people.map((person) => (
+                <option key={person.id} value={person.id}>
+                  {person.name}
+                </option>
+              ))}
+            </select>
+            <button type="button" className="rounded-full px-3 py-2 text-sm" onClick={() => setModal({ kind: "move", ids: selectedIds })}>
+              Переместить
+            </button>
+            <button type="button" className="rounded-full px-3 py-2 text-sm" onClick={() => archiveProjects(selectedIds)}>
+              В архив
+            </button>
+            <button type="button" className="rounded-full px-3 py-2 text-sm" onClick={() => setModal({ kind: "delete", ids: selectedIds })}>
+              Удалить
+            </button>
+            <button type="button" className="rounded-full px-3 py-2 text-sm" onClick={() => setSelecting(false)}>
+              Отмена
+            </button>
+          </div>
+        </div>
+      )}
+      <ProjectDrawer />
+      <Modals />
+    </div>
+  );
+}

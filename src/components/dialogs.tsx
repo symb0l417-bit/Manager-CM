@@ -1,0 +1,953 @@
+import { useEffect, useRef, useState, type PointerEvent } from "react";
+import { Aperture, Crop, Upload } from "lucide-react";
+import {
+  APP_META,
+  applyPattern,
+  assigneeToken,
+  canSeeVault,
+  detectWorkingFile,
+  filePath,
+  KIND_LABEL,
+  namingVars,
+  safeJoin,
+  STORAGE_TYPE_ID,
+  templateFileName,
+  toneBg,
+  workingCandidates,
+} from "@/lib/format";
+import { cropToJpeg, fileToCover, fitCover, loadImage, renderAutoExport } from "@/lib/media";
+import { checkRoot, exportPhotoshopFrame, openInApp, pickFile, pickRoot, scanProjects } from "@/lib/fs";
+import { useSessionUser, useStudio } from "@/lib/store";
+import type { AppId, Person, StorageKind, Tone } from "@/lib/types";
+import { AppGlyph, Button, Field, fieldClass, ModalFrame, Toggle } from "@/components/ui";
+
+export function Modals() {
+  const modal = useStudio((state) => state.modal);
+  if (!modal) return null;
+  if (modal.kind === "create") return <CreateForm vaultId={modal.vaultId} />;
+  if (modal.kind === "preview") return <PreviewForm projectId={modal.projectId} />;
+  if (modal.kind === "capture") return <CaptureForm projectId={modal.projectId} />;
+  if (modal.kind === "move") return <MoveForm ids={modal.ids} />;
+  if (modal.kind === "delete") return <DeleteForm ids={modal.ids} />;
+  if (modal.kind === "launched") return <LaunchedForm projectId={modal.projectId} path={modal.path} />;
+  if (modal.kind === "type") return <TypeForm typeId={modal.typeId} />;
+  if (modal.kind === "vault") return <VaultForm vaultId={modal.vaultId} />;
+  if (modal.kind === "import") return <ImportForm vaultId={modal.vaultId} />;
+  if (modal.kind === "working") return <WorkingFileForm projectId={modal.projectId} />;
+  return <UserForm userId={modal.userId} />;
+}
+
+function CreateForm({ vaultId }: { vaultId?: string }) {
+  const user = useSessionUser();
+  const people = useStudio((state) => state.people);
+  const types = useStudio((state) => state.types);
+  const vaults = useStudio((state) => state.vaults);
+  const settings = useStudio((state) => state.settings);
+  const createProject = useStudio((state) => state.createProject);
+  const setModal = useStudio((state) => state.setModal);
+  const options = user ? vaults.filter((vault) => canSeeVault(user, vault)) : [];
+  const [name, setName] = useState("");
+  const [typeId, setTypeId] = useState(types[0]?.id ?? "");
+  const [vault, setVault] = useState(
+    vaultId && options.some((item) => item.id === vaultId)
+      ? vaultId
+      : (options.find((item) => item.kind !== "archive")?.id ?? options[0]?.id ?? ""),
+  );
+  const [assignees, setAssignees] = useState<string[]>(user ? [user.id] : []);
+  const [versioning, setVersioning] = useState(types[0]?.versioning ?? false);
+  const presets = settings.canvasPresets ?? [];
+  const [presetId, setPresetId] = useState(settings.canvasPresetId || presets[0]?.id || "");
+  const enabledTypes = types.filter((item) => settings.appEnabled?.[item.appId] !== false);
+
+  useEffect(() => {
+    const current = vaults.find((item) => item.id === vault);
+    setAssignees((ids) =>
+      ids.filter((id) => {
+        if (!user) return false;
+        if (user.role === "admin") return people.some((person) => person.id === id);
+        return id === user.id || Boolean(current?.memberIds.includes(id));
+      }),
+    );
+  }, [vault, vaults, people, user]);
+
+  if (!user) return null;
+  const type = enabledTypes.find((item) => item.id === typeId) ?? enabledTypes[0];
+  const chosen = vaults.find((item) => item.id === vault);
+  const preset = presets.find((item) => item.id === presetId) ?? presets[0];
+  const photoshop = type?.appId === "photoshop";
+  const folder = type
+    ? applyPattern(
+        type.folderPattern || settings.folderPattern,
+        namingVars({
+          name: name || "проект",
+          typeName: type.name,
+          assignee: assigneeToken(people, assignees),
+        }),
+      )
+    : "";
+  const file = type ? templateFileName(type.templateFile, name || "проект") : "";
+  const preview = chosen ? safeJoin(chosen.path, folder, file) : "";
+  const candidates = people.filter(
+    (person) => user.role === "admin" || person.id === user.id || chosen?.memberIds.includes(person.id),
+  );
+
+  return (
+    <ModalFrame title="Новый проект" subtitle="Папка и файл создаются сразу." onClose={() => setModal(null)}>
+      <form
+        className="grid gap-5"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (!name.trim() || !type || !vault) return;
+          createProject({
+            name,
+            typeId: type.id,
+            vaultId: vault,
+            assigneeIds: assignees,
+            canvas: photoshop && preset ? { width: preset.width, height: preset.height } : undefined,
+            versioning,
+          });
+        }}
+      >
+        <Field label="Название">
+          <input
+            className={fieldClass}
+            value={name}
+            autoFocus
+            placeholder="Например, Lookbook"
+            onChange={(event) => setName(event.target.value)}
+          />
+        </Field>
+        <div>
+          <p className="mb-2 text-sm font-medium">Тип</p>
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+            {enabledTypes.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                aria-pressed={type?.id === item.id}
+                onClick={() => {
+                  setTypeId(item.id);
+                  setVersioning(item.versioning);
+                }}
+                className={
+                  type?.id === item.id
+                    ? `rounded-2xl px-3 py-3 text-left ring-2 ring-ink ${toneBg[item.tone]}`
+                    : `rounded-2xl px-3 py-3 text-left ${toneBg[item.tone]}`
+                }
+              >
+                <AppGlyph id={item.appId} className="size-4" />
+                <span className="mt-2 block text-sm font-semibold">{item.name}</span>
+                <span className="block text-xs text-muted">{item.id === STORAGE_TYPE_ID ? "Стандартная категория" : APP_META[item.appId].label}</span>
+              </button>
+            ))}
+          </div>
+          {enabledTypes.length === 0 && <p className="text-sm text-danger">Все программы выключены в настройках.</p>}
+        </div>
+        {photoshop && presets.length > 0 && (
+          <div>
+            <p className="mb-2 text-sm font-medium">Размер холста</p>
+            <div className="flex flex-wrap gap-2">
+              {presets.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  aria-pressed={preset?.id === item.id}
+                  onClick={() => setPresetId(item.id)}
+                  className={
+                    preset?.id === item.id
+                      ? "rounded-2xl bg-ink px-3 py-2 text-left text-sm text-bg"
+                      : "rounded-2xl bg-surface-2 px-3 py-2 text-left text-sm"
+                  }
+                >
+                  <span className="block font-semibold">{item.name}</span>
+                  <span className="text-xs opacity-70">{item.width}×{item.height}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field label="Хранилище">
+            <select className={fieldClass} value={vault} onChange={(event) => setVault(event.target.value)}>
+              {options.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.name}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <div>
+            <p className="mb-2 text-sm font-medium">Исполнители</p>
+            <div className="flex flex-wrap gap-2">
+              {candidates.map((person) => {
+                const on = assignees.includes(person.id);
+                return (
+                  <button
+                    key={person.id}
+                    type="button"
+                    aria-pressed={on}
+                    onClick={() =>
+                      setAssignees((ids) => (on ? ids.filter((id) => id !== person.id) : [...ids, person.id]))
+                    }
+                    className={on ? "rounded-full bg-ink px-3 py-1.5 text-sm text-bg" : "rounded-full bg-surface-2 px-3 py-1.5 text-sm"}
+                  >
+                    {person.name}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+        <div className="flex items-center justify-between rounded-2xl bg-surface-2 px-3 py-2">
+          <div>
+            <p className="text-sm font-medium">Сохранять версии</p>
+            <p className="text-xs text-muted">Новая версия копирует исходный файл в подпапку.</p>
+          </div>
+          <Toggle on={versioning} label="Сохранять версии" onClick={() => setVersioning((value) => !value)} />
+        </div>
+        <div className="rounded-2xl bg-surface-2 px-3 py-2">
+          <p className="text-xs text-muted">Будет создано</p>
+          <p className="path mt-1 text-muted">{preview || "Выберите хранилище"}</p>
+        </div>
+        <Button type="submit" disabled={!name.trim() || options.length === 0 || !type}>
+          Создать{settings.openOnCreate ? " и открыть" : ""}
+        </Button>
+      </form>
+    </ModalFrame>
+  );
+}
+
+function PreviewForm({ projectId }: { projectId: string }) {
+  const project = useStudio((state) => state.projects.find((item) => item.id === projectId));
+  const type = useStudio((state) => state.types.find((item) => item.id === project?.typeId));
+  const setModal = useStudio((state) => state.setModal);
+  const setCover = useStudio((state) => state.setCover);
+  const pushToast = useStudio((state) => state.pushToast);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const [busy, setBusy] = useState(false);
+  if (!project || !type) return null;
+  const meta = APP_META[type.appId];
+
+  async function onFile(file?: File) {
+    if (!file) return;
+    try {
+      const cover = await fileToCover(file);
+      setCover(projectId, cover, "upload");
+    } catch (error) {
+      pushToast(error instanceof Error ? error.message : "Не удалось загрузить");
+    }
+  }
+
+  async function onAuto() {
+    setBusy(true);
+    try {
+      if (type?.appId === "photoshop") {
+        const settings = useStudio.getState().settings;
+        const exported = await exportPhotoshopFrame(settings.appPaths.photoshop);
+        if (exported.ok && exported.dataUrl) {
+          setCover(projectId, await fitCover(exported.dataUrl), "auto");
+          return;
+        }
+        pushToast(exported.error ?? "Кадр из Photoshop не получен");
+        setBusy(false);
+        return;
+      }
+      const cover = await renderAutoExport(project?.cover ?? null, type?.tone ?? "sky");
+      setCover(projectId, cover, "auto");
+    } catch (error) {
+      pushToast(error instanceof Error ? error.message : "Экспорт не вышел");
+      setBusy(false);
+    }
+  }
+
+  return (
+    <ModalFrame
+      title="Обложка"
+      subtitle={project.name}
+      onClose={() => setModal(null)}
+    >
+      <div
+        className="grid gap-4"
+        onDragOver={(event) => event.preventDefault()}
+        onDrop={(event) => {
+          event.preventDefault();
+          void onFile(event.dataTransfer.files?.[0]);
+        }}
+      >
+        <section className="rounded-2xl border border-line p-4">
+          <div className="flex items-start gap-3">
+            <Aperture className="mt-0.5 size-5 text-sky" strokeWidth={1.75} />
+            <div>
+              <h3 className="font-semibold">Экспорт из {meta.label}</h3>
+              <p className="mt-1 text-sm text-pretty text-muted">{meta.hint}</p>
+              <p className="mt-1 text-xs text-pretty text-muted">
+                Здесь кадр собирается локально. Настольное приложение снимет его из самой программы.
+              </p>
+            </div>
+          </div>
+          <Button className="mt-3" disabled={!meta.exportable || busy} onClick={() => void onAuto()}>
+            {busy ? "Экспортируем кадр…" : meta.exportable ? "Экспортировать" : "Недоступно для этого типа"}
+          </Button>
+        </section>
+        <section className="rounded-2xl border border-line p-4">
+          <div className="flex items-start gap-3">
+            <Crop className="mt-0.5 size-5 text-lilac" strokeWidth={1.75} />
+            <div>
+              <h3 className="font-semibold">Снимок области</h3>
+              <p className="mt-1 text-sm text-muted">Выделите фрагмент кадра и сохраните его как превью.</p>
+            </div>
+          </div>
+          <Button className="mt-3" variant="soft" onClick={() => setModal({ kind: "capture", projectId })}>
+            Выделить область
+          </Button>
+        </section>
+        <section className="rounded-2xl border border-line p-4">
+          <div className="flex items-start gap-3">
+            <Upload className="mt-0.5 size-5 text-peach" strokeWidth={1.75} />
+            <div>
+              <h3 className="font-semibold">Загрузить изображение</h3>
+              <p className="mt-1 text-sm text-muted">Или перетащите файл на карточку проекта.</p>
+            </div>
+          </div>
+          <input
+            ref={inputRef}
+            type="file"
+            accept="image/*"
+            className="sr-only"
+            onChange={(event) => void onFile(event.target.files?.[0])}
+          />
+          <Button className="mt-3" variant="soft" onClick={() => inputRef.current?.click()}>
+            Выбрать файл
+          </Button>
+        </section>
+      </div>
+    </ModalFrame>
+  );
+}
+
+function CaptureForm({ projectId }: { projectId: string }) {
+  const project = useStudio((state) => state.projects.find((item) => item.id === projectId));
+  const setModal = useStudio((state) => state.setModal);
+  const setCover = useStudio((state) => state.setCover);
+  const pushToast = useStudio((state) => state.pushToast);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const start = useRef<{ x: number; y: number } | null>(null);
+  const [drag, setDrag] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    let live = true;
+    ctx.fillStyle = "#f3efe8";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    if (project?.cover) {
+      void loadImage(project.cover)
+        .then((image) => {
+          if (!live) return;
+          const scale = Math.max(canvas.width / image.width, canvas.height / image.height);
+          const dw = image.width * scale;
+          const dh = image.height * scale;
+          ctx.drawImage(image, (canvas.width - dw) / 2, (canvas.height - dh) / 2, dw, dh);
+        })
+        .catch(() => undefined);
+    }
+    return () => {
+      live = false;
+    };
+  }, [project?.cover]);
+
+  function point(event: PointerEvent<HTMLCanvasElement>) {
+    const canvas = event.currentTarget;
+    const rect = canvas.getBoundingClientRect();
+    const x = ((event.clientX - rect.left) / Math.max(rect.width, 1)) * canvas.width;
+    const y = ((event.clientY - rect.top) / Math.max(rect.height, 1)) * canvas.height;
+    return {
+      x: Math.min(canvas.width, Math.max(0, x)),
+      y: Math.min(canvas.height, Math.max(0, y)),
+    };
+  }
+
+  if (!project) return null;
+  const ready = Boolean(drag && drag.w >= 24 && drag.h >= 24);
+
+  return (
+    <div className="z-modal fixed inset-0 flex flex-col bg-ink-fixed text-paper">
+      <header className="flex items-center justify-between gap-3 px-4 py-3">
+        <div>
+          <h2 className="font-semibold">Снимок области</h2>
+          <p className="text-sm opacity-80">Зажмите и выделите фрагмент</p>
+        </div>
+        <div className="flex gap-2">
+          <Button variant="soft" onClick={() => setModal({ kind: "preview", projectId })}>
+            Назад
+          </Button>
+          <Button
+            className="bg-paper text-ink-fixed"
+            disabled={!ready}
+            onClick={() => {
+              const canvas = canvasRef.current;
+              if (!canvas || !drag || drag.w < 24 || drag.h < 24) {
+                pushToast("Выделите область побольше");
+                return;
+              }
+              setCover(projectId, cropToJpeg(canvas, drag), "capture");
+            }}
+          >
+            Сохранить
+          </Button>
+        </div>
+      </header>
+      <div className="flex flex-1 items-center overflow-auto px-4 pb-6">
+        <div className="relative mx-auto w-full max-w-4xl overflow-hidden rounded-2xl">
+          <canvas
+            ref={canvasRef}
+            width={1200}
+            height={800}
+            className="block w-full touch-none"
+            onPointerDown={(event) => {
+              event.currentTarget.setPointerCapture(event.pointerId);
+              const next = point(event);
+              start.current = next;
+              setDrag({ x: next.x, y: next.y, w: 0, h: 0 });
+            }}
+            onPointerMove={(event) => {
+              if (!start.current) return;
+              const next = point(event);
+              setDrag({
+                x: Math.min(start.current.x, next.x),
+                y: Math.min(start.current.y, next.y),
+                w: Math.abs(next.x - start.current.x),
+                h: Math.abs(next.y - start.current.y),
+              });
+            }}
+            onPointerUp={() => {
+              start.current = null;
+            }}
+          />
+          {drag && drag.w > 2 && (
+            <div
+              className="crop-ring pointer-events-none absolute"
+              style={{
+                left: `${(drag.x / 1200) * 100}%`,
+                top: `${(drag.y / 800) * 100}%`,
+                width: `${(drag.w / 1200) * 100}%`,
+                height: `${(drag.h / 800) * 100}%`,
+              }}
+            />
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function MoveForm({ ids }: { ids: string[] }) {
+  const user = useSessionUser();
+  const vaults = useStudio((state) => state.vaults);
+  const moveProjects = useStudio((state) => state.moveProjects);
+  const setModal = useStudio((state) => state.setModal);
+  if (!user) return null;
+  const options = vaults.filter((vault) => canSeeVault(user, vault));
+  return (
+    <ModalFrame title="Переместить" subtitle={`${ids.length} шт.`} onClose={() => setModal(null)}>
+      <div className="grid gap-2">
+        {options.map((vault) => (
+          <button
+            key={vault.id}
+            type="button"
+            onClick={() => moveProjects(ids, vault.id)}
+            className={`rounded-2xl px-4 py-3 text-left ${toneBg[vault.tone]}`}
+          >
+            <span className="block text-sm text-muted">{KIND_LABEL[vault.kind]}</span>
+            <span className="font-semibold">{vault.name}</span>
+          </button>
+        ))}
+      </div>
+    </ModalFrame>
+  );
+}
+
+function DeleteForm({ ids }: { ids: string[] }) {
+  const projects = useStudio((state) => state.projects);
+  const deleteProjects = useStudio((state) => state.deleteProjects);
+  const setModal = useStudio((state) => state.setModal);
+  const names = ids
+    .map((id) => projects.find((item) => item.id === id)?.name)
+    .filter((name): name is string => Boolean(name));
+  return (
+    <ModalFrame title="Удалить проекты" onClose={() => setModal(null)}>
+      <p className="text-sm text-pretty text-muted">
+        {names.slice(0, 4).join(", ")}
+        {names.length > 4 ? ` и ещё ${names.length - 4}` : ""} исчезнут из стола. Вернуть можно только
+        восстановлением демо.
+      </p>
+      <div className="mt-4 flex gap-2">
+        <Button variant="soft" onClick={() => setModal(null)}>
+          Отмена
+        </Button>
+        <Button variant="danger" onClick={() => deleteProjects(ids)}>
+          Удалить
+        </Button>
+      </div>
+    </ModalFrame>
+  );
+}
+
+function LaunchedForm({ projectId, path }: { projectId: string; path?: string }) {
+  const project = useStudio((state) => state.projects.find((item) => item.id === projectId));
+  const type = useStudio((state) => state.types.find((item) => item.id === project?.typeId));
+  const vault = useStudio((state) => state.vaults.find((item) => item.id === project?.vaultId));
+  const settings = useStudio((state) => state.settings);
+  const setModal = useStudio((state) => state.setModal);
+  const setDetail = useStudio((state) => state.setDetail);
+  if (!project || !type || !vault) return null;
+  const target = path ?? filePath(vault, project, project.files[0] ?? "");
+  return (
+    <ModalFrame title={APP_META[type.appId].label} subtitle="Файл шаблона уже на столе." onClose={() => setModal(null)}>
+      <div className={`grid size-12 place-items-center rounded-2xl ${toneBg[type.tone]}`}>
+        <AppGlyph id={type.appId} className="size-6" />
+      </div>
+      <p className="mt-4 text-sm text-pretty">
+        Откроется {APP_META[type.appId].label}. В настройках должен быть путь к файлу программы.
+      </p>
+      <p className="path mt-3 text-muted">{target}</p>
+      <p className="path mt-1 text-muted">{settings.appPaths[type.appId] || "Путь к программе не задан"}</p>
+      <div className="mt-4 flex gap-2">
+        <Button
+          onClick={() => {
+            void openInApp(settings.appPaths[type.appId], target).then((result) => {
+              if (!result.ok) {
+                useStudio.getState().pushToast(result.error ?? "Не удалось открыть");
+                return;
+              }
+              setModal(null);
+              setDetail(project.id);
+            });
+          }}
+        >
+          Открыть
+        </Button>
+        <Button variant="soft" onClick={() => setModal(null)}>
+          Закрыть
+        </Button>
+      </div>
+    </ModalFrame>
+  );
+}
+
+function TypeForm({ typeId }: { typeId?: string }) {
+  const existing = useStudio((state) => state.types.find((item) => item.id === typeId));
+  const settings = useStudio((state) => state.settings);
+  const saveType = useStudio((state) => state.saveType);
+  const deleteType = useStudio((state) => state.deleteType);
+  const setModal = useStudio((state) => state.setModal);
+  const [name, setName] = useState(existing?.name ?? "");
+  const [appId, setAppId] = useState<AppId>(existing?.appId ?? "photoshop");
+  const [templateFile, setTemplateFile] = useState(existing?.templateFile ?? `template${APP_META.photoshop.ext}`);
+  const tone = existing?.tone ?? "peach";
+  const [folderPattern, setFolderPattern] = useState(existing?.folderPattern ?? settings.folderPattern);
+  const [versioning, setVersioning] = useState(existing?.versioning ?? false);
+  const [versionPattern, setVersionPattern] = useState(existing?.versionPattern ?? "v{nn}");
+
+  return (
+    <ModalFrame title={existing ? "Тип проекта" : "Новый тип"} onClose={() => setModal(null)}>
+      <form
+        className="grid gap-4"
+        onSubmit={(event) => {
+          event.preventDefault();
+          saveType({
+            id: existing?.id,
+            name,
+            appId,
+            templateFile,
+            tone,
+            folderPattern,
+            versioning,
+            versionPattern,
+          });
+        }}
+      >
+        <Field label="Название">
+          <input className={fieldClass} value={name} onChange={(event) => setName(event.target.value)} />
+        </Field>
+        <Field label="Программа">
+          <select
+            className={fieldClass}
+            value={appId}
+            onChange={(event) => {
+              const next = event.target.value as AppId;
+              setAppId(next);
+              if (!existing) setTemplateFile(`template${APP_META[next].ext}`);
+            }}
+          >
+            {(Object.keys(APP_META) as AppId[]).map((id) => (
+              <option key={id} value={id}>
+                {APP_META[id].label}
+              </option>
+            ))}
+          </select>
+        </Field>
+        <Field label="Файл шаблона">
+          <div className="flex gap-2">
+            <input className={fieldClass} value={templateFile} onChange={(event) => setTemplateFile(event.target.value)} />
+            <Button
+              type="button"
+              variant="soft"
+              className="shrink-0"
+              onClick={() => {
+                void pickFile().then((picked) => {
+                  if (!picked) return;
+                  const name = picked.split(/[\\/]/).filter(Boolean).at(-1);
+                  if (name) setTemplateFile(name);
+                });
+              }}
+            >
+              Проводник
+            </Button>
+          </div>
+        </Field>
+        <Field label="Шаблон папки">
+          <input className={fieldClass} value={folderPattern} onChange={(event) => setFolderPattern(event.target.value)} />
+        </Field>
+        <div className="flex items-center justify-between">
+          <span className="text-sm">Версии</span>
+          <Toggle on={versioning} label="Версии" onClick={() => setVersioning((value) => !value)} />
+        </div>
+        {versioning && (
+          <Field label="Подпапка версии">
+            <input className={fieldClass} value={versionPattern} onChange={(event) => setVersionPattern(event.target.value)} />
+          </Field>
+        )}
+        <div className="flex gap-2">
+          <Button type="submit">Сохранить</Button>
+          {existing && existing.id !== STORAGE_TYPE_ID && (
+            <Button variant="danger" onClick={() => deleteType(existing.id)}>
+              Удалить
+            </Button>
+          )}
+        </div>
+      </form>
+    </ModalFrame>
+  );
+}
+
+function VaultForm({ vaultId }: { vaultId?: string }) {
+  const existing = useStudio((state) => state.vaults.find((item) => item.id === vaultId));
+  const people = useStudio((state) => state.people);
+  const saveVault = useStudio((state) => state.saveVault);
+  const deleteVault = useStudio((state) => state.deleteVault);
+  const setModal = useStudio((state) => state.setModal);
+  const pushToast = useStudio((state) => state.pushToast);
+  const [name, setName] = useState(existing?.name ?? "");
+  const [path, setPath] = useState(existing?.path ?? "");
+  const [kind, setKind] = useState<StorageKind>(existing?.kind ?? "shared");
+  const tone = existing?.tone ?? "lilac";
+  const [members, setMembers] = useState<string[]>(existing?.memberIds ?? people.map((person) => person.id));
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  async function choose() {
+    setError("");
+    setBusy(true);
+    try {
+      const picked = await pickRoot();
+      if (!picked) {
+        setError("Папка не выбрана");
+        return;
+      }
+      const check = await checkRoot(picked);
+      if (!check.ok) {
+        setError(check.error ?? "Папка недоступна");
+        return;
+      }
+      setPath(picked);
+      if (!name.trim()) setName(picked.split(/[\\/]/).filter(Boolean).at(-1) ?? "Хранилище");
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Не удалось открыть проводник");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <ModalFrame title={existing ? "Хранилище" : "Подключить папку"} onClose={() => setModal(null)}>
+      <form
+        className="grid gap-4"
+        onSubmit={(event) => {
+          event.preventDefault();
+          setError("");
+          if (!name.trim()) {
+            setError("Нужно название");
+            return;
+          }
+          if (!path.trim()) {
+            setError("Выберите папку в проводнике");
+            return;
+          }
+          const before = useStudio.getState().vaults.length;
+          saveVault({ id: existing?.id, name, path, kind, tone, memberIds: members });
+          const after = useStudio.getState();
+          const saved = existing
+            ? after.vaults.some((item) => item.id === existing.id && item.path)
+            : after.vaults.length > before;
+          if (!saved && after.modal) {
+            setError("Хранилище не сохранено. Проверьте путь и права.");
+            return;
+          }
+          pushToast(existing ? "Хранилище обновлено" : "Хранилище подключено");
+        }}
+      >
+        <Field label="Название">
+          <input className={fieldClass} value={name} onChange={(event) => setName(event.target.value)} />
+        </Field>
+        <Field label="Папка">
+          <div className="flex gap-2">
+            <input className={fieldClass} value={path} readOnly placeholder="Папка не выбрана" />
+            <Button type="button" variant="soft" className="shrink-0" disabled={busy} onClick={() => void choose()}>
+              {busy ? "Открываю…" : "Проводник"}
+            </Button>
+          </div>
+        </Field>
+        {error && <p className="rounded-2xl bg-peach-soft px-3 py-2 text-sm text-danger">{error}</p>}
+        <Field label="Тип">
+          <select className={fieldClass} value={kind} onChange={(event) => setKind(event.target.value as StorageKind)}>
+            <option value="personal">Личное</option>
+            <option value="shared">Общее</option>
+            <option value="archive">Архив</option>
+          </select>
+        </Field>
+        <PeoplePick people={people} ids={members} onChange={setMembers} />
+        <div className="flex gap-2">
+          <Button type="submit" disabled={busy}>Сохранить</Button>
+          {existing && (
+            <Button variant="danger" onClick={() => deleteVault(existing.id)}>
+              Отключить
+            </Button>
+          )}
+        </div>
+      </form>
+    </ModalFrame>
+  );
+}
+
+function ImportForm({ vaultId }: { vaultId: string }) {
+  const vault = useStudio((state) => state.vaults.find((item) => item.id === vaultId));
+  const projects = useStudio((state) => state.projects);
+  const importProjects = useStudio((state) => state.importProjects);
+  const setModal = useStudio((state) => state.setModal);
+  const [folders, setFolders] = useState<{ name: string; files: string[]; versions: { label: string; files: string[] }[]; updatedAt: string }[]>([]);
+  const [picked, setPicked] = useState<string[]>([]);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(true);
+
+  useEffect(() => {
+    if (!vault) return;
+    void scanProjects(vault.path).then((result) => {
+      setBusy(false);
+      if (!result.ok) {
+        setError(result.error ?? "Не удалось прочитать папку");
+        return;
+      }
+      const known = new Set(projects.filter((item) => item.vaultId === vault.id).map((item) => item.folderName));
+      const fresh = (result.folders ?? []).filter((item) => !known.has(item.name));
+      setFolders(fresh);
+      setPicked(fresh.map((item) => item.name));
+    });
+  }, [vault, projects]);
+
+  if (!vault) return null;
+  return (
+    <ModalFrame title="Импорт проектов" subtitle={vault.name} onClose={() => setModal(null)} wide>
+      <div className="grid gap-3">
+        {busy && <p className="text-sm text-muted">Читаю папки…</p>}
+        {error && <p className="text-sm text-danger">{error}</p>}
+        {!busy && !error && folders.length === 0 && <p className="text-sm text-muted">Новых папок нет. Уже импортированные пропускаются.</p>}
+        <div className="max-h-80 overflow-y-auto rounded-2xl border border-line">
+          {folders.map((folder) => (
+            <label key={folder.name} className="flex items-center gap-3 border-b border-line px-3 py-2 last:border-0">
+              <input
+                type="checkbox"
+                checked={picked.includes(folder.name)}
+                onChange={() =>
+                  setPicked((ids) => (ids.includes(folder.name) ? ids.filter((id) => id !== folder.name) : [...ids, folder.name]))
+                }
+              />
+              <span className="min-w-0 flex-1">
+                <span className="block truncate font-medium">{folder.name}</span>
+                <span className="path text-muted">{detectWorkingFile(folder.files) ?? "рабочий файл не найден"}</span>
+              </span>
+              <WorkingMark files={folder.files} />
+              <span className="text-xs text-muted">{folder.versions.length ? `${folder.versions.length} верс.` : ""}</span>
+            </label>
+          ))}
+        </div>
+        <div className="flex gap-2">
+          <Button
+            disabled={picked.length === 0}
+            onClick={() => importProjects(vault.id, folders.filter((item) => picked.includes(item.name)))}
+          >
+            Импортировать {picked.length}
+          </Button>
+          <Button variant="soft" onClick={() => setPicked(folders.map((item) => item.name))}>
+            Все
+          </Button>
+        </div>
+      </div>
+    </ModalFrame>
+  );
+}
+
+function WorkingMark({ files }: { files: string[] }) {
+  const working = detectWorkingFile(files);
+  const candidates = workingCandidates(files);
+  if (!candidates.length) {
+    return <span title="В папке нет рабочего файла" className="grid size-8 place-items-center rounded-xl bg-surface-2 text-muted">□</span>;
+  }
+  if (!working) {
+    return <span title="Рабочий файл не выбран" className="grid size-8 place-items-center rounded-xl bg-peach-soft text-danger">!</span>;
+  }
+  return <span title={working} className="grid size-8 place-items-center rounded-xl bg-mint-soft text-ink">✓</span>;
+}
+
+function WorkingFileForm({ projectId }: { projectId: string }) {
+  const project = useStudio((state) => state.projects.find((item) => item.id === projectId));
+  const setWorkingFile = useStudio((state) => state.setWorkingFile);
+  const setModal = useStudio((state) => state.setModal);
+  if (!project) return null;
+  const candidates = workingCandidates(project.files);
+  return (
+    <ModalFrame title="Рабочий файл" subtitle={project.name} onClose={() => setModal(null)}>
+      <div className="grid gap-2">
+        {candidates.length === 0 && <p className="text-sm text-muted">В папке нет файла Photoshop, Premiere, After Effects или Blender.</p>}
+        {candidates.map((file) => (
+          <button
+            key={file}
+            type="button"
+            className={`rounded-2xl px-3 py-2 text-left ${project.workingFile === file ? "bg-ink text-bg" : "bg-surface-2"}`}
+            onClick={() => setWorkingFile(project.id, file)}
+          >
+            {file}
+          </button>
+        ))}
+      </div>
+    </ModalFrame>
+  );
+}
+
+function UserForm({ userId }: { userId?: string }) {
+  const existing = useStudio((state) => state.people.find((item) => item.id === userId));
+  const vaults = useStudio((state) => state.vaults);
+  const saveUser = useStudio((state) => state.saveUser);
+  const setModal = useStudio((state) => state.setModal);
+  const [name, setName] = useState(existing?.name ?? "");
+  const [email, setEmail] = useState(existing?.email ?? "");
+  const [title, setTitle] = useState(existing?.title ?? "");
+  const [password, setPassword] = useState("");
+  const [role, setRole] = useState(existing?.role ?? "user");
+  const tone = existing?.tone ?? "sky";
+  const [vaultIds, setVaultIds] = useState<string[]>(
+    existing ? vaults.filter((vault) => vault.memberIds.includes(existing.id)).map((vault) => vault.id) : [],
+  );
+
+  return (
+    <ModalFrame title={existing ? "Профиль" : "Новый человек"} onClose={() => setModal(null)}>
+      <form
+        className="grid gap-4"
+        onSubmit={(event) => {
+          event.preventDefault();
+          saveUser({
+            id: existing?.id,
+            name,
+            email,
+            title,
+            password,
+            role,
+            tone,
+            vaultIds,
+          });
+        }}
+      >
+        <Field label="Имя">
+          <input className={fieldClass} value={name} onChange={(event) => setName(event.target.value)} />
+        </Field>
+        <Field label="Логин">
+          <input className={fieldClass} value={email} onChange={(event) => setEmail(event.target.value)} />
+        </Field>
+        <Field label="Роль в студии">
+          <input className={fieldClass} value={title} onChange={(event) => setTitle(event.target.value)} />
+        </Field>
+        <Field label={existing ? "Новый пароль" : "Пароль"}>
+          <input
+            className={fieldClass}
+            type="password"
+            value={password}
+            placeholder={existing ? "Оставьте пустым, чтобы не менять" : "минимум 4"}
+            onChange={(event) => setPassword(event.target.value)}
+          />
+        </Field>
+        <Field label="Доступ">
+          <select className={fieldClass} value={role} onChange={(event) => setRole(event.target.value as Person["role"])}>
+            <option value="user">Участник</option>
+            <option value="admin">Администратор</option>
+          </select>
+        </Field>
+        <div>
+          <p className="mb-2 text-sm font-medium">Хранилища</p>
+          <div className="flex flex-wrap gap-2">
+            {vaults.map((vault) => {
+              const on = vaultIds.includes(vault.id);
+              return (
+                <button
+                  key={vault.id}
+                  type="button"
+                  aria-pressed={on}
+                  onClick={() =>
+                    setVaultIds((ids) => (on ? ids.filter((id) => id !== vault.id) : [...ids, vault.id]))
+                  }
+                  className={on ? "rounded-full bg-ink px-3 py-1.5 text-sm text-bg" : "rounded-full bg-surface-2 px-3 py-1.5 text-sm"}
+                >
+                  {vault.name}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+        <Button type="submit">Сохранить</Button>
+      </form>
+    </ModalFrame>
+  );
+}
+
+function PeoplePick({
+  people,
+  ids,
+  onChange,
+}: {
+  people: Person[];
+  ids: string[];
+  onChange: (ids: string[]) => void;
+}) {
+  return (
+    <div>
+      <p className="mb-2 text-sm font-medium">Кто видит</p>
+      <div className="flex flex-wrap gap-2">
+        {people.map((person) => {
+          const on = ids.includes(person.id);
+          return (
+            <button
+              key={person.id}
+              type="button"
+              aria-pressed={on}
+              onClick={() => onChange(on ? ids.filter((id) => id !== person.id) : [...ids, person.id])}
+              className={on ? "rounded-full bg-ink px-3 py-1.5 text-sm text-bg" : "rounded-full bg-surface-2 px-3 py-1.5 text-sm"}
+            >
+              {person.name}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
