@@ -1051,7 +1051,7 @@ export const useStudio = create<StudioState>()(
           title,
           role: input.role,
           tone: input.tone,
-          password: password || existing?.password || "atelier",
+          password: password || existing?.password || "admin",
         };
         set((state) => ({
           people: existing

@@ -14,7 +14,7 @@ function seed() {
   return {
     revision: 1,
     people: [
-      { id: "u-alina", name: "Алина", email: "alina", role: "admin", password: "atelier", tone: "sky", title: "Администратор" },
+      { id: "u-admin", name: "Администратор", email: "admin", role: "admin", password: "admin", tone: "sky", title: "Администратор" },
     ],
     vaults: [],
     types: [],
@@ -67,14 +67,26 @@ async function load() {
     await slimHugeFile();
     db = JSON.parse(await readFile(dataFile, "utf8"));
     const slim = withoutEmbeddedCovers(db.projects);
-    const dirty = JSON.stringify(slim) !== JSON.stringify(db.projects);
+    let dirty = JSON.stringify(slim) !== JSON.stringify(db.projects);
     db.projects = slim;
     if (!Array.isArray(db.log)) db.log = [];
+    if (upgradeDefaultAdmin()) dirty = true;
     if (dirty) await save();
   } catch {
     db = seed();
     await save();
   }
+}
+
+function upgradeDefaultAdmin() {
+  if (!Array.isArray(db.people)) return false;
+  let changed = false;
+  db.people = db.people.map((person) => {
+    if (!person || person.email !== "alina" || person.password !== "atelier") return person;
+    changed = true;
+    return { ...person, name: "Администратор", email: "admin", password: "admin", title: "Администратор" };
+  });
+  return changed;
 }
 
 async function save() {
@@ -153,7 +165,7 @@ const server = createServer(async (req, res) => {
       const nextPeople = Array.isArray(body.people) ? body.people : db.people;
       db.people = nextPeople.map((person) => {
         const prev = db.people.find((item) => item.id === person.id);
-        return { ...person, password: person.password || prev?.password || "atelier" };
+        return { ...person, password: person.password || prev?.password || "admin" };
       });
       if (user.role === "admin") {
         db.vaults = body.vaults ?? db.vaults;
@@ -216,7 +228,7 @@ function applyOp(op, user) {
   if (op.bucket === "projects") value = withoutEmbeddedCovers([value])[0];
   if (op.bucket === "people") {
     const prev = db.people.find((item) => item.id === id);
-    value.password = value.password || prev?.password || "atelier";
+    value.password = value.password || prev?.password || "admin";
   }
   const index = db[op.bucket].findIndex((item) => item && item.id === id);
   if (index >= 0) db[op.bucket][index] = value;
@@ -229,5 +241,5 @@ function applyOp(op, user) {
 await load();
 server.listen(port, "0.0.0.0", () => {
   console.log(`Менеджер ЦМ сервер: http://0.0.0.0:${port}`);
-  console.log("Вход: alina / atelier");
+  console.log("Вход: admin / admin");
 });

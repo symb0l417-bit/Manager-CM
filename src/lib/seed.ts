@@ -24,9 +24,9 @@ export function createSeed() {
     {
       id: "u-alina",
       name: "Алина Морозова",
-      email: "alina",
+      email: "admin",
       role: "admin",
-      password: "atelier",
+      password: "admin",
       tone: "peach",
       title: "Арт-директор",
     },
