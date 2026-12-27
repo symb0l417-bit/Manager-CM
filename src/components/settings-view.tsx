@@ -1,10 +1,10 @@
 import { useEffect, useState } from "react";
-import { ACCENTS, APP_META, applyPattern, NAME_TOKENS, namingVars } from "@/lib/format";
+import { ACCENTS, APP_META, COVER_SOURCES, applyPattern, cleanTag, collectTags, coverRulesOf, NAME_TOKENS, namingVars } from "@/lib/format";
 import { appVersion, pickProgram, pickRoot } from "@/lib/fs";
 import { FILE_ICONS, TYPE_ICONS, defaultFileIcons, safeSvg } from "@/lib/library";
 import { getServerUrl, uploadUpdate } from "@/lib/remote";
 import { useSessionUser, useStudio } from "@/lib/store";
-import type { ExtraProgram } from "@/lib/types";
+import type { CoverRule, CoverSourceId, ExtraProgram } from "@/lib/types";
 import { APP_VERSION } from "@/lib/version";
 import { Button, SvgMark, fieldClass, Toggle } from "@/components/ui";
 import { TemplatesView } from "@/components/templates-view";
@@ -15,6 +15,8 @@ const SECTIONS = [
   { id: "theme", label: "Тема" },
   { id: "folders", label: "Папки" },
   { id: "programs", label: "Программы" },
+  { id: "covers", label: "Обложка" },
+  { id: "tags", label: "Теги" },
   { id: "icons", label: "Иконки" },
   { id: "templates", label: "Типы проектов" },
   { id: "team", label: "Команда" },
@@ -118,6 +120,8 @@ export function SettingsView() {
 
         {section === "templates" && <TemplatesView embedded />}
         {section === "team" && <UsersView embedded />}
+        {section === "covers" && <CoverSettings admin={admin} />}
+        {section === "tags" && <TagSettings admin={admin} />}
 
         {section === "folders" && (
           <div>
@@ -608,6 +612,205 @@ function IconSettings({
           </form>
         )}
       </div>
+    </div>
+  );
+}
+
+function CoverSettings({ admin }: { admin: boolean }) {
+  const settings = useStudio((state) => state.settings);
+  const updateSettings = useStudio((state) => state.updateSettings);
+  const rules = coverRulesOf(settings.coverRules);
+  const [source, setSource] = useState<CoverSourceId>("image");
+  const [apps, setApps] = useState<string[]>([]);
+  const programs = [
+    ...APPS.map((id) => ({ id, label: APP_META[id].label })),
+    ...(settings.extraPrograms ?? []).map((program) => ({ id: program.id, label: program.name })),
+  ];
+
+  function save(next: CoverRule[]) {
+    if (!admin) return;
+    updateSettings({ coverRules: next });
+  }
+
+  function move(index: number, delta: number) {
+    const next = [...rules];
+    const target = index + delta;
+    if (target < 0 || target >= next.length) return;
+    const [item] = next.splice(index, 1);
+    next.splice(target, 0, item);
+    save(next);
+  }
+
+  return (
+    <div className="grid gap-4">
+      <div>
+        <h2 className="font-semibold">Порядок обложки</h2>
+        <p className="mt-1 text-sm text-muted">
+          При импорте условия идут сверху вниз. Неподходящий тип проекта пропускается. Если ничего не вышло — серые горы.
+        </p>
+      </div>
+      <ol className="grid gap-2">
+        {rules.map((rule, index) => (
+          <li key={rule.id} className="rounded-2xl border border-line p-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="w-6 text-sm text-muted">{index + 1}</span>
+              <select
+                className={fieldClass}
+                disabled={!admin}
+                value={rule.source}
+                onChange={(event) =>
+                  save(rules.map((item) => (item.id === rule.id ? { ...item, source: event.target.value as CoverSourceId } : item)))
+                }
+              >
+                {COVER_SOURCES.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.label}
+                  </option>
+                ))}
+              </select>
+              <Button type="button" variant="soft" disabled={!admin || index === 0} onClick={() => move(index, -1)}>
+                Выше
+              </Button>
+              <Button type="button" variant="soft" disabled={!admin || index === rules.length - 1} onClick={() => move(index, 1)}>
+                Ниже
+              </Button>
+              <Button type="button" variant="danger" disabled={!admin} onClick={() => save(rules.filter((item) => item.id !== rule.id))}>
+                Удалить
+              </Button>
+            </div>
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              <button
+                type="button"
+                disabled={!admin}
+                onClick={() => save(rules.map((item) => (item.id === rule.id ? { ...item, apps: [] } : item)))}
+                className={`rounded-md px-2 py-1 text-xs ${rule.apps.length === 0 ? "bg-ink text-bg" : "bg-surface-2"}`}
+              >
+                Все проекты
+              </button>
+              {programs.map((program) => {
+                const on = rule.apps.includes(program.id);
+                return (
+                  <button
+                    key={program.id}
+                    type="button"
+                    disabled={!admin}
+                    onClick={() => {
+                      const nextApps = on ? rule.apps.filter((id) => id !== program.id) : [...rule.apps, program.id];
+                      save(rules.map((item) => (item.id === rule.id ? { ...item, apps: nextApps } : item)));
+                    }}
+                    className={`rounded-md px-2 py-1 text-xs ${on ? "bg-ink text-bg" : "bg-surface-2"}`}
+                  >
+                    {program.label}
+                  </button>
+                );
+              })}
+            </div>
+          </li>
+        ))}
+      </ol>
+      {rules.length === 0 && <p className="text-sm text-muted">Условий нет: у новых проектов останутся горы.</p>}
+      {admin && (
+        <form
+          className="rounded-2xl bg-surface-2 p-3"
+          onSubmit={(event) => {
+            event.preventDefault();
+            save([...rules, { id: `rule-${Date.now()}`, source, apps }]);
+            setApps([]);
+          }}
+        >
+          <p className="text-sm font-medium">Новое условие</p>
+          <div className="mt-2 flex flex-wrap gap-2">
+            <select className={fieldClass} value={source} onChange={(event) => setSource(event.target.value as CoverSourceId)}>
+              {COVER_SOURCES.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.label}
+                </option>
+              ))}
+            </select>
+            <Button type="submit">Добавить</Button>
+          </div>
+          <div className="mt-2 flex flex-wrap gap-1.5">
+            <button
+              type="button"
+              onClick={() => setApps([])}
+              className={`rounded-md px-2 py-1 text-xs ${apps.length === 0 ? "bg-ink text-bg" : "bg-surface"}`}
+            >
+              Все проекты
+            </button>
+            {programs.map((program) => {
+              const on = apps.includes(program.id);
+              return (
+                <button
+                  key={program.id}
+                  type="button"
+                  onClick={() => setApps((current) => (on ? current.filter((id) => id !== program.id) : [...current, program.id]))}
+                  className={`rounded-md px-2 py-1 text-xs ${on ? "bg-ink text-bg" : "bg-surface"}`}
+                >
+                  {program.label}
+                </button>
+              );
+            })}
+          </div>
+        </form>
+      )}
+    </div>
+  );
+}
+
+function TagSettings({ admin }: { admin: boolean }) {
+  const settings = useStudio((state) => state.settings);
+  const projects = useStudio((state) => state.projects);
+  const updateSettings = useStudio((state) => state.updateSettings);
+  const updateProject = useStudio((state) => state.updateProject);
+  const rememberTag = useStudio((state) => state.rememberTag);
+  const [draft, setDraft] = useState("");
+  const catalog = settings.tagCatalog ?? [];
+  const tags = collectTags(projects, catalog);
+
+  function remove(tag: string) {
+    if (!admin) return;
+    const key = tag.toLocaleLowerCase("ru");
+    updateSettings({ tagCatalog: catalog.filter((item) => item.toLocaleLowerCase("ru") !== key) });
+    for (const project of projects) {
+      if (!(project.tags ?? []).some((item) => item.toLocaleLowerCase("ru") === key)) continue;
+      updateProject(project.id, { tags: (project.tags ?? []).filter((item) => item.toLocaleLowerCase("ru") !== key) });
+    }
+  }
+
+  return (
+    <div>
+      <h2 className="font-semibold">Общие теги</h2>
+      <p className="mt-1 text-sm text-muted">Список один на всех: он лежит на сервере вместе с тегами проектов.</p>
+      <div className="mt-3 flex flex-wrap gap-1.5">
+        {tags.map((tag) => (
+          <span key={tag} className="inline-flex items-center gap-1 rounded-md bg-surface-2 px-2 py-1 text-sm">
+            #{tag}
+            {admin && (
+              <button type="button" aria-label={`Удалить ${tag}`} className="text-muted" onClick={() => remove(tag)}>
+                ×
+              </button>
+            )}
+          </span>
+        ))}
+        {tags.length === 0 && <p className="text-sm text-muted">Тегов пока нет.</p>}
+      </div>
+      {admin && (
+        <form
+          className="mt-3 flex gap-2"
+          onSubmit={(event) => {
+            event.preventDefault();
+            const clean = cleanTag(draft);
+            if (!clean) return;
+            rememberTag(clean);
+            setDraft("");
+          }}
+        >
+          <input className={fieldClass} value={draft} placeholder="новый тег" onChange={(event) => setDraft(event.target.value)} />
+          <Button type="submit" variant="soft" className="shrink-0">
+            Добавить
+          </Button>
+        </form>
+      )}
     </div>
   );
 }

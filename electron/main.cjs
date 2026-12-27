@@ -581,7 +581,10 @@ ipcMain.handle("fs:cover-grab", async (_event, input) => {
 ipcMain.handle("fs:auto-cover", async (_event, input) => {
   try {
     const dir = safeJoin(String(input?.root || ""), String(input?.folder || ""));
-    return await cover.autoCover(dir, String(input?.workingFile || ""));
+    return await cover.autoCover(dir, String(input?.workingFile || ""), {
+      appId: String(input?.appId || ""),
+      rules: input?.rules,
+    });
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : "Не удалось сделать превью" };
   }

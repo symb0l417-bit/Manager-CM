@@ -299,11 +299,39 @@ function changesSince(revision) {
   return db.log.filter((entry) => entry.revision > current).flatMap((entry) => entry.ops);
 }
 
+function cleanTagList(list) {
+  if (!Array.isArray(list)) return [];
+  const seen = new Set();
+  const out = [];
+  for (const item of list) {
+    const text = String(item || "").replace(/^#+/, "").replace(/\s+/g, " ").trim().slice(0, 32);
+    const key = text.toLocaleLowerCase();
+    if (!text || seen.has(key)) continue;
+    seen.add(key);
+    out.push(text);
+    if (out.length >= 400) break;
+  }
+  return out;
+}
+
 function applyOp(op, user) {
   if (op?.bucket === "settings") {
-    if (user.role !== "admin" || !op.value || typeof op.value !== "object") return null;
+    if (!op.value || typeof op.value !== "object") return null;
     const previous = db.settings || {};
-    db.settings = {
+    if (user.role !== "admin") {
+      if (!Array.isArray(op.value.tagCatalog)) return null;
+      db.settings = {
+        ...previous,
+        tagCatalog: cleanTagList([...(previous.tagCatalog || []), ...op.value.tagCatalog]),
+        appPaths: previous.appPaths,
+        theme: previous.theme,
+        accent: previous.accent,
+        customAccent: previous.customAccent,
+        archivePath: previous.archivePath,
+      };
+      return { kind: "put", bucket: "settings", id: "settings", value: sharedSettings(db.settings) };
+    }
+    const next = {
       ...previous,
       ...op.value,
       appPaths: previous.appPaths,
@@ -312,6 +340,9 @@ function applyOp(op, user) {
       customAccent: previous.customAccent,
       archivePath: previous.archivePath,
     };
+    if (Array.isArray(op.value.tagCatalog)) next.tagCatalog = cleanTagList(op.value.tagCatalog);
+    if (Array.isArray(op.value.coverRules)) next.coverRules = op.value.coverRules;
+    db.settings = next;
     return { kind: "put", bucket: "settings", id: "settings", value: sharedSettings(db.settings) };
   }
   const buckets = ["people", "vaults", "types", "projects"];

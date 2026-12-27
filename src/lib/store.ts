@@ -6,6 +6,8 @@ import {
   applyPattern,
   assigneeToken,
   canSeeVault,
+  cleanTag,
+  coverRulesOf,
   detectWorkingFile,
   filePath,
   matchProject,
@@ -169,6 +171,7 @@ export type StudioState = Data & {
   pushToast: (text: string) => void;
   toggleTheme: () => void;
   updateSettings: (patch: Partial<Settings>) => void;
+  rememberTag: (tag: string) => void;
   setPassword: (userId: string, password: string) => void;
   createProject: (input: {
     name: string;
@@ -180,7 +183,7 @@ export type StudioState = Data & {
   }) => void;
   updateProject: (
     id: string,
-    patch: Partial<Pick<Project, "name" | "status" | "assigneeIds">>,
+    patch: Partial<Pick<Project, "name" | "status" | "assigneeIds" | "tags">>,
   ) => void;
   patchProjects: (ids: string[], patch: Partial<Pick<Project, "status" | "assigneeIds">>) => void;
   setCover: (id: string, cover: string | null, source: Project["coverSource"], quiet?: boolean) => void;
@@ -392,6 +395,15 @@ export const useStudio = create<StudioState>()(
           return;
         }
         set((state) => ({ settings: { ...state.settings, ...patch } }));
+      },
+      rememberTag: (raw) => {
+        const clean = cleanTag(raw);
+        if (!get().sessionUserId || !clean) return;
+        set((state) => {
+          const catalog = state.settings.tagCatalog ?? [];
+          if (catalog.some((tag) => tag.toLocaleLowerCase("ru") === clean.toLocaleLowerCase("ru"))) return {};
+          return { settings: { ...state.settings, tagCatalog: [...catalog, clean] } };
+        });
       },
       setPassword: (userId, password) => {
         const me = actorOf(get());
@@ -991,11 +1003,14 @@ export const useStudio = create<StudioState>()(
           for (const project of created) {
             const home = get().vaults.find((item) => item.id === project.vaultId);
             if (!home) continue;
-            const shot = await autoProjectCover(home.path, project.folderName, project.workingFile || "");
+            const rules = coverRulesOf(get().settings.coverRules);
+            const appId = get().types.find((item) => item.id === project.typeId)?.appId ?? "";
+            const shot = await autoProjectCover(home.path, project.folderName, project.workingFile || "", appId, rules);
             if (shot.ok && shot.dataUrl) {
               get().setCover(project.id, shot.dataUrl, "auto", true);
               continue;
             }
+            if (shot.ok) continue;
             const source = folders.find((folder) => folder.name === project.folderName);
             const image = source?.images?.[0];
             if (!image) continue;
@@ -1233,10 +1248,27 @@ let synced: Record<"people" | "vaults" | "types" | "projects", Array<{ id: strin
 };
 
 let syncedSettings = "";
+let syncedCatalog = "[]";
 
 function sharedSlice(settings: StudioState["settings"]) {
   const { appPaths, theme, accent, customAccent, archivePath, ...rest } = settings;
   return rest;
+}
+
+function catalogOf(settings: { tagCatalog?: string[] }) {
+  return JSON.stringify(settings.tagCatalog ?? []);
+}
+
+function addedTags(local: string[] | undefined, syncedJson: string) {
+  let previous: string[] = [];
+  try {
+    const parsed = JSON.parse(syncedJson) as unknown;
+    if (Array.isArray(parsed)) previous = parsed.filter((item) => typeof item === "string");
+  } catch {
+    previous = [];
+  }
+  const have = new Set(previous.map((tag) => tag.toLocaleLowerCase("ru")));
+  return (local ?? []).filter((tag) => !have.has(tag.toLocaleLowerCase("ru")));
 }
 
 function mergeSharedSettings(remote: unknown, local: StudioState["settings"]): StudioState["settings"] {
@@ -1272,6 +1304,7 @@ function rememberSync(state: StudioState) {
     projects: state.projects.map((item) => wireItem("projects", item)),
   };
   syncedSettings = JSON.stringify(sharedSlice(state.settings));
+  syncedCatalog = catalogOf(state.settings);
 }
 
 function diffBucket(bucket: Exclude<SyncOp["bucket"], "settings">, current: Array<{ id: string }>): SyncOp[] {
@@ -1303,13 +1336,18 @@ function collectOps(state: StudioState): SyncOp[] {
   const nextSettings = JSON.stringify(sharedSlice(state.settings));
   if (user?.role === "admin" && nextSettings !== syncedSettings) {
     ops.push({ kind: "put", bucket: "settings", id: "settings", value: JSON.parse(nextSettings) });
+  } else if (user) {
+    const added = addedTags(state.settings.tagCatalog, syncedCatalog);
+    if (added.length) ops.push({ kind: "put", bucket: "settings", id: "settings", value: { tagCatalog: added } });
   }
   return ops;
 }
 
 function applySyncedOp(op: SyncOp) {
   if (op.bucket === "settings") {
-    syncedSettings = JSON.stringify(op.value ?? {});
+    const current = useStudio.getState().settings;
+    syncedSettings = JSON.stringify(sharedSlice(current));
+    syncedCatalog = catalogOf(current);
     return;
   }
   const list = synced[op.bucket];
@@ -1326,7 +1364,9 @@ function applySyncedOp(op: SyncOp) {
 function applyRemoteOp(op: SyncOp) {
   if (op.bucket === "settings") {
     useStudio.setState((state) => ({ settings: mergeSharedSettings(op.value, state.settings) }));
-    syncedSettings = JSON.stringify(sharedSlice(useStudio.getState().settings));
+    const current = useStudio.getState().settings;
+    syncedSettings = JSON.stringify(sharedSlice(current));
+    syncedCatalog = catalogOf(current);
     return;
   }
   const bucket = op.bucket;

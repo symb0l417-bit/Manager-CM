@@ -405,9 +405,33 @@ function mimeOf(file) {
   return "image/jpeg";
 }
 
-async function autoCover(dir, workingFile) {
-  const sources = await coverSources(dir, workingFile);
-  if (sources.image) {
+const COVER_SOURCES = new Set(["video", "psd", "shell", "image"]);
+const DEFAULT_RULES = [
+  { source: "video", apps: ["premiere", "aftereffects"] },
+  { source: "psd", apps: ["photoshop"] },
+  { source: "shell", apps: [] },
+  { source: "image", apps: [] },
+];
+
+function normalizeRules(rules) {
+  if (!Array.isArray(rules)) return DEFAULT_RULES;
+  const clean = [];
+  for (const rule of rules) {
+    const source = String(rule?.source || "");
+    if (!COVER_SOURCES.has(source)) continue;
+    const apps = Array.isArray(rule?.apps) ? rule.apps.map((item) => String(item || "")).filter(Boolean) : [];
+    clean.push({ source, apps });
+  }
+  return clean;
+}
+
+function ruleMatches(rule, appId) {
+  if (!rule.apps.length) return true;
+  return rule.apps.includes(appId);
+}
+
+async function takeSource(sources, dir, source) {
+  if (source === "image" && sources.image) {
     try {
       const data = await fs.readFile(path.join(dir, sources.image.relative));
       if (data.length > 32 && data.length <= 12_000_000) {
@@ -418,20 +442,31 @@ async function autoCover(dir, workingFile) {
         };
       }
     } catch {
-      /* try the next source */
+      /* next rule */
     }
   }
-  if (sources.video && sources.ffmpeg) {
+  if (source === "video" && sources.video && sources.ffmpeg) {
     const frame = await videoFrame(path.join(dir, sources.video.relative));
     if (frame.ok && frame.dataUrl) return { ok: true, kind: "video", dataUrl: frame.dataUrl };
   }
-  if (sources.psd) {
+  if (source === "psd" && sources.psd) {
     const thumb = await psdPreview(path.join(dir, sources.psd.relative));
     if (thumb.ok && thumb.dataUrl) return { ok: true, kind: "psd", dataUrl: thumb.dataUrl };
   }
-  if (sources.shell && sources.shellFile) {
+  if (source === "shell" && sources.shell && sources.shellFile) {
     const shot = await shellThumb(path.join(dir, sources.shellFile.relative));
     if (shot.ok && shot.dataUrl) return { ok: true, kind: "shell", dataUrl: shot.dataUrl };
+  }
+  return null;
+}
+
+async function autoCover(dir, workingFile, options) {
+  const sources = await coverSources(dir, workingFile);
+  const appId = String(options?.appId || "");
+  for (const rule of normalizeRules(options?.rules)) {
+    if (!ruleMatches(rule, appId)) continue;
+    const shot = await takeSource(sources, dir, rule.source);
+    if (shot) return shot;
   }
   return { ok: true, kind: "none", dataUrl: "" };
 }

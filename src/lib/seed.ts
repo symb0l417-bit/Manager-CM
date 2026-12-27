@@ -1,4 +1,5 @@
 import type { Person, Project, ProjectType, Settings, Vault, Version } from "@/lib/types";
+import { defaultCoverRules } from "@/lib/format";
 
 function iso(days: number, hours = 11) {
   const date = new Date();
@@ -354,6 +355,8 @@ export function createSeed() {
       { id: "poster", name: "Постер", width: 1200, height: 1800 },
     ],
     canvasPresetId: "ig",
+    coverRules: defaultCoverRules(),
+    tagCatalog: [],
   };
 
   return { people, vaults, types, projects, settings };

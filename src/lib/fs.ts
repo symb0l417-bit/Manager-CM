@@ -35,7 +35,7 @@ type ElectronFs = {
     dataUrl?: string;
     error?: string;
   }>;
-  autoCover?: (input: { root: string; folder: string; workingFile?: string }) => Promise<{
+  autoCover?: (input: { root: string; folder: string; workingFile?: string; appId?: string; rules?: { source: string; apps?: string[] }[] }) => Promise<{
     ok: boolean;
     kind?: "image" | "video" | "psd" | "shell" | "none";
     dataUrl?: string;
@@ -151,10 +151,16 @@ export async function grabCover(root: string, folder: string, relative: string, 
   return api.coverGrab({ root, folder, relative, kind });
 }
 
-export async function autoProjectCover(root: string, folder: string, workingFile = "") {
+export async function autoProjectCover(
+  root: string,
+  folder: string,
+  workingFile = "",
+  appId = "",
+  rules?: { source: string; apps?: string[] }[],
+) {
   const api = electron();
   if (!api?.autoCover) return { ok: false as const, error: "Автообложка доступна в десктопной версии" };
-  return api.autoCover({ root, folder, workingFile });
+  return api.autoCover({ root, folder, workingFile, appId, rules });
 }
 
 export function watchMoveProgress(callback: (data: { percent: number; label: string }) => void) {

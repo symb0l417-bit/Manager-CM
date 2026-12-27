@@ -2,6 +2,8 @@ import { format, isThisMonth, isThisWeek } from "date-fns";
 import { ru } from "date-fns/locale/ru";
 import type {
   AppId,
+  CoverRule,
+  CoverSourceId,
   Filters,
   Person,
   Project,
@@ -387,8 +389,12 @@ export function matchProject(
   if (filters.date === "week" && !isThisWeek(updated, { weekStartsOn: 1 })) return false;
   if (filters.date === "month" && !isThisMonth(updated)) return false;
 
-  const query = filters.query.trim().toLocaleLowerCase("ru");
-  if (!query) return true;
+  const query = filters.query.trim();
+  const hashed = query.startsWith("#");
+  const needle = (hashed ? query.slice(1) : query).trim().toLocaleLowerCase("ru");
+  if (!needle) return true;
+  const tags = project.tags ?? [];
+  if (hashed) return tags.some((tag) => tag.toLocaleLowerCase("ru").includes(needle));
   const typeName = types.find((item) => item.id === project.typeId)?.name ?? "";
   const names = project.assigneeIds
     .map((id) => people.find((person) => person.id === id)?.name ?? "")
@@ -402,10 +408,11 @@ export function matchProject(
     formatDay(project.createdAt),
     formatDay(project.updatedAt),
     formatSmart(project.updatedAt),
+    ...tags,
   ]
     .join(" ")
     .toLocaleLowerCase("ru");
-  return hay.includes(query);
+  return hay.includes(needle);
 }
 
 export function sortProjects(projects: Project[], sort: Filters["sort"]) {
@@ -424,6 +431,58 @@ function compareChars(left: string, right: string) {
     if (delta) return delta;
   }
   return left.length - right.length;
+}
+
+export function cleanTag(value: string) {
+  return value.replace(/^#+/, "").replace(/\s+/g, " ").trim().slice(0, 32);
+}
+
+export function collectTags(projects: { tags?: string[] }[], catalog: string[] = []) {
+  const seen = new Map<string, string>();
+  for (const tag of [...catalog, ...projects.flatMap((project) => project.tags ?? [])]) {
+    const key = tag.toLocaleLowerCase("ru");
+    if (!tag || seen.has(key)) continue;
+    seen.set(key, tag);
+  }
+  return [...seen.values()].sort((left, right) => left.localeCompare(right, "ru"));
+}
+
+export const COVER_SOURCES: { id: CoverSourceId; label: string }[] = [
+  { id: "video", label: "Видео" },
+  { id: "psd", label: "Превью PSD" },
+  { id: "shell", label: "Эскиз рабочего файла" },
+  { id: "image", label: "Картинка из папки" },
+];
+
+export function defaultCoverRules(): CoverRule[] {
+  return [
+    { id: "rule-video", source: "video", apps: ["premiere", "aftereffects"] },
+    { id: "rule-psd", source: "psd", apps: ["photoshop"] },
+    { id: "rule-shell", source: "shell", apps: [] },
+    { id: "rule-image", source: "image", apps: [] },
+  ];
+}
+
+export function coverRulesOf(rules: CoverRule[] | undefined | null) {
+  if (!Array.isArray(rules)) return defaultCoverRules();
+  return rules.filter((rule) => COVER_SOURCES.some((item) => item.id === rule?.source));
+}
+
+export function suggestTags(needle: string, known: string[], current: string[]) {
+  const query = cleanTag(needle).toLocaleLowerCase("ru");
+  const have = new Set(current.map((tag) => tag.toLocaleLowerCase("ru")));
+  const pool = known.filter((tag) => !have.has(tag.toLocaleLowerCase("ru")));
+  if (!query) return pool.slice(0, 8);
+  return pool
+    .map((tag) => {
+      const value = tag.toLocaleLowerCase("ru");
+      const score = value === query ? 3 : value.startsWith(query) ? 2 : value.includes(query) ? 1 : 0;
+      return { tag, score };
+    })
+    .filter((item) => item.score > 0)
+    .sort((a, b) => b.score - a.score || a.tag.length - b.tag.length)
+    .slice(0, 8)
+    .map((item) => item.tag);
 }
 
 export function projectsCount(count: number) {

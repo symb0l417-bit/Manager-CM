@@ -71,6 +71,7 @@ export type Project = {
   files: string[];
   workingFile?: string | null;
   comments?: Comment[];
+  tags?: string[];
 };
 
 export type CanvasPreset = {
@@ -85,6 +86,14 @@ export type ExtraProgram = {
   name: string;
   ext: string;
   exportKind: "photoshop" | "premiere" | "aftereffects" | "blender" | "none";
+};
+
+export type CoverSourceId = "video" | "psd" | "shell" | "image";
+
+export type CoverRule = {
+  id: string;
+  source: CoverSourceId;
+  apps: string[];
 };
 
 export type IconAsset = { id: string; name: string; svg: string };
@@ -103,6 +112,8 @@ export type Settings = {
   extraPrograms?: ExtraProgram[];
   icons?: IconAsset[];
   fileIcons?: Record<string, string>;
+  coverRules?: CoverRule[];
+  tagCatalog?: string[];
 };
 
 export type Filters = {
