@@ -1,9 +1,10 @@
 import { useState } from "react";
 import { LayoutGrid, List } from "lucide-react";
 import { cn } from "@/lib/cn";
-import { formatSmart, statusClass, statusLabel, toneBg, typeLabel } from "@/lib/format";
+import { formatSmart, statusClass, statusLabel, typeLabel } from "@/lib/format";
 import { useStudio, useVisibleProjects } from "@/lib/store";
-import { AppGlyph, AvatarStack, Button, EmptyState } from "@/components/ui";
+import { coverSrc } from "@/lib/remote";
+import { AvatarStack, Button, EmptyState, Mountains } from "@/components/ui";
 import { ProjectCard } from "@/components/project-card";
 
 export function ProjectsView() {
@@ -84,15 +85,11 @@ export function ProjectsView() {
                 onClick={() => setDetail(project.id)}
                 className="flex items-center gap-3 rounded-3xl border border-line bg-surface p-2 text-left"
               >
-                <div className={cn("size-16 overflow-hidden rounded-2xl", type && toneBg[type.tone])}>
+                <div className="size-16 overflow-hidden rounded-2xl bg-surface-2">
                   {project.cover ? (
-                    <img src={project.cover} alt="" className="h-full w-full object-cover" />
+                    <img src={coverSrc(project.cover)} alt="" className="h-full w-full object-cover" />
                   ) : (
-                    type && (
-                      <span className="grid h-full place-items-center">
-                        <AppGlyph id={type.appId} className="size-5" />
-                      </span>
-                    )
+                    <Mountains />
                   )}
                 </div>
                 <span className="min-w-0 flex-1">

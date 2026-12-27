@@ -16,10 +16,10 @@ export const STORAGE_TYPE_ID = "t-storage";
 
 export const TONES: Tone[] = ["sky", "lilac", "peach", "mint"];
 
-export function typeLabel(type?: { id: string; name: string; appId: AppId } | null) {
+export function typeLabel(type?: { id: string; name: string; appId: string } | null) {
   if (!type) return "Проект";
   if (type.id === STORAGE_TYPE_ID) return "Хранилище";
-  return APP_META[type.appId].label;
+  return APP_META[type.appId as keyof typeof APP_META]?.label ?? type.name;
 }
 
 export const STATUS_META: { id: Status; label: string; tone: Tone | "neutral" }[] = [
@@ -36,7 +36,7 @@ export const KIND_LABEL: Record<StorageKind, string> = {
 };
 
 export const APP_META: Record<
-  AppId,
+  "photoshop" | "premiere" | "aftereffects" | "blender" | "vscode",
   { label: string; exportable: boolean; hint: string; ext: string }
 > = {
   photoshop: {
@@ -409,13 +409,21 @@ export function matchProject(
 }
 
 export function sortProjects(projects: Project[], sort: Filters["sort"]) {
-  const collator = new Intl.Collator("ru");
   return [...projects].sort((a, b) => {
-    if (sort === "name") return collator.compare(a.name, b.name);
+    if (sort === "name") return compareChars(a.name, b.name);
     if (sort === "created") return +new Date(b.createdAt) - +new Date(a.createdAt);
     if (sort === "updatedAsc") return +new Date(a.updatedAt) - +new Date(b.updatedAt);
     return +new Date(b.updatedAt) - +new Date(a.updatedAt);
   });
+}
+
+function compareChars(left: string, right: string) {
+  const length = Math.min(left.length, right.length);
+  for (let index = 0; index < length; index += 1) {
+    const delta = left.charCodeAt(index) - right.charCodeAt(index);
+    if (delta) return delta;
+  }
+  return left.length - right.length;
 }
 
 export function projectsCount(count: number) {

@@ -57,7 +57,7 @@ export async function pullState() {
   return (await request("/api/state")) as RemoteState;
 }
 
-export type SyncBucket = "people" | "vaults" | "types" | "projects";
+export type SyncBucket = "people" | "vaults" | "types" | "projects" | "settings";
 
 export type SyncOp = {
   kind: "put" | "del";
@@ -71,4 +71,53 @@ export async function syncChanges(revision: number, ops: SyncOp[]) {
     method: "POST",
     body: JSON.stringify({ revision, ops }),
   })) as { revision: number; ops?: SyncOp[]; reset?: boolean; state?: RemoteState };
+}
+
+export function coverSrc(cover: string | null | undefined) {
+  if (!cover) return "";
+  if (!cover.startsWith("/api/")) return cover;
+  const base = getServerUrl();
+  const token = getToken();
+  if (!base) return cover;
+  return `${base}${cover}${token ? `?token=${encodeURIComponent(token)}` : ""}`;
+}
+
+export async function uploadCover(projectId: string, dataUrl: string) {
+  const body = await request("/api/covers", {
+    method: "POST",
+    body: JSON.stringify({ projectId, dataUrl }),
+  });
+  return String(body.path || "");
+}
+
+export async function removeCover(projectId: string) {
+  await request(`/api/covers/${encodeURIComponent(projectId)}`, { method: "DELETE" });
+}
+
+export async function fetchUpdateInfo() {
+  return (await request("/api/update")) as { version: string; size: number };
+}
+
+export function updateFileUrl() {
+  const base = getServerUrl();
+  const token = getToken();
+  return `${base}/api/update/file${token ? `?token=${encodeURIComponent(token)}` : ""}`;
+}
+
+export async function uploadUpdate(file: File, version: string) {
+  const base = getServerUrl();
+  const token = getToken();
+  if (!base) throw new Error("Адрес сервера не задан");
+  const response = await fetch(`${base}/api/update`, {
+    method: "POST",
+    headers: {
+      authorization: token ? `Bearer ${token}` : "",
+      "content-type": "application/octet-stream",
+      "x-app-version": version,
+    },
+    body: file,
+  });
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(body.error || "Не удалось загрузить обновление");
+  return body as { version: string };
 }

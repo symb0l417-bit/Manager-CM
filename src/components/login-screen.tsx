@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useStudio } from "@/lib/store";
 import { getServerUrl } from "@/lib/remote";
 import { Button, fieldClass, Mark } from "@/components/ui";
@@ -6,10 +6,15 @@ import { Button, fieldClass, Mark } from "@/components/ui";
 export function LoginScreen() {
   const loginWithName = useStudio((state) => state.loginWithName);
   const [api, setApi] = useState(getServerUrl());
-  const [loginName, setLoginName] = useState("");
+  const [loginName, setLoginName] = useState(() => localStorage.getItem("cm-login") ?? "");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const passwordRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (localStorage.getItem("cm-login")) passwordRef.current?.focus();
+  }, []);
 
   async function submit() {
     setBusy(true);
@@ -84,6 +89,7 @@ export function LoginScreen() {
               <input
                 className={fieldClass}
                 type="password"
+                ref={passwordRef}
                 value={password}
                 autoComplete="current-password"
                 onChange={(event) => {

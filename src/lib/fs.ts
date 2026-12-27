@@ -20,9 +20,21 @@ type ElectronFs = {
   scanProjects?: (root: string) => Promise<{
     ok: boolean;
     error?: string;
-    folders?: Array<{ name: string; files: string[]; versions: { label: string; files: string[] }[]; updatedAt: string }>;
+    folders?: Array<{
+      name: string;
+      files: string[];
+      images?: string[];
+      versions: { label: string; files: string[] }[];
+      updatedAt: string;
+    }>;
   }>;
+  readImage?: (file: string) => Promise<{ ok: boolean; dataUrl?: string; error?: string }>;
+  onMoveProgress?: (callback: (data: { percent: number; label: string }) => void) => () => void;
+  getVersion?: () => Promise<string>;
+  installUpdate?: (input: { url: string; token: string }) => Promise<{ ok: boolean; error?: string }>;
+  exportFrame?: (input: { program: string; kind: string }) => Promise<{ ok: boolean; dataUrl?: string; error?: string }>;
   pickDirectory?: () => Promise<string | null>;
+  checkDirectory?: (path: string) => Promise<{ ok: boolean; error?: string }>;
   pickProgram?: () => Promise<string | null>;
   pickFile?: () => Promise<string | null>;
   openInApp?: (input: { program: string; file?: string }) => Promise<{ ok: boolean; error?: string }>;
@@ -72,6 +84,33 @@ export async function exportPhotoshopFrame(program: string) {
   const api = electron();
   if (!api?.exportPhotoshop) return { ok: false, error: "Экспорт кадра работает в десктопной версии" };
   return api.exportPhotoshop(program);
+}
+
+export async function exportAppFrame(program: string, kind: string) {
+  const api = electron();
+  if (kind === "photoshop") return exportPhotoshopFrame(program);
+  if (!api?.exportFrame) return { ok: false, error: "Экспорт кадра работает в десктопной версии" };
+  return api.exportFrame({ program, kind });
+}
+
+export async function readImageFile(file: string) {
+  const api = electron();
+  if (!api?.readImage) return { ok: false, error: "Чтение файла доступно в десктопной версии" };
+  return api.readImage(file);
+}
+
+export function watchMoveProgress(callback: (data: { percent: number; label: string }) => void) {
+  return electron()?.onMoveProgress?.(callback) ?? (() => undefined);
+}
+
+export async function appVersion() {
+  return (await electron()?.getVersion?.()) || "";
+}
+
+export async function installUpdate(url: string, token: string) {
+  const api = electron();
+  if (!api?.installUpdate) return { ok: false, error: "Установка доступна в десктопной версии" };
+  return api.installUpdate({ url, token });
 }
 
 export async function openInApp(program: string, file?: string) {

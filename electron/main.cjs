@@ -181,6 +181,8 @@ ipcMain.handle("fs:scan-projects", async (_event, root) => {
     }
     return { versions, rest };
   }
+  const imageExt = [".png", ".jpg", ".jpeg", ".webp", ".gif"];
+  const imagesOf = (names) => names.filter((name) => imageExt.some((ext) => name.toLowerCase().endsWith(ext)));
   try {
     const top = await readLevel(dir);
     const folders = [];
@@ -195,6 +197,7 @@ ipcMain.handle("fs:scan-projects", async (_event, root) => {
           folders.push({
             name: path.join(entry.name, sub.name),
             files: deep.files,
+            images: imagesOf(deep.files),
             versions: deepSplit.versions,
             updatedAt: sub.stat.mtime.toISOString(),
           });
@@ -204,6 +207,7 @@ ipcMain.handle("fs:scan-projects", async (_event, root) => {
       folders.push({
         name: entry.name,
         files: inner.files,
+        images: imagesOf(inner.files),
         versions,
         updatedAt: entry.stat.mtime.toISOString(),
       });
@@ -272,7 +276,10 @@ ipcMain.handle("fs:copy-version", async (_event, input) => {
   return { ok: true, files: copied };
 });
 
-ipcMain.handle("fs:move-folder", async (_event, input) => {
+ipcMain.handle("fs:move-folder", async (event, input) => {
+  const send = (percent, label) => {
+    if (!event.sender.isDestroyed()) event.sender.send("fs:move-progress", { percent, label });
+  };
   const folder = String(input?.folder || "");
   const toRoot = String(input?.archive || "");
   if (!toRoot) return { ok: false, error: "Укажите папку архива в настройках" };
@@ -287,7 +294,7 @@ ipcMain.handle("fs:move-folder", async (_event, input) => {
   await fs.mkdir(toRoot, { recursive: true });
   try {
     await fs.access(to);
-    return { ok: false, error: "В архиве уже есть папка с таким именем" };
+    return { ok: false, error: "В месте назначения уже есть папка с таким именем" };
   } catch {
     /* free */
   }
@@ -295,15 +302,36 @@ ipcMain.handle("fs:move-folder", async (_event, input) => {
     await fs.access(from);
   } catch {
     await fs.mkdir(to, { recursive: true });
+    send(100, folder);
     return { ok: true, created: true };
   }
+  send(5, folder);
   try {
     await fs.rename(from, to);
+    send(100, folder);
     return { ok: true };
   } catch (error) {
     const code = error && error.code;
     if (code === "EXDEV" || code === "EPERM" || code === "EBUSY") {
-      await fs.cp(from, to, { recursive: true });
+      const files = [];
+      async function walk(current, rel) {
+        const entries = await fs.readdir(current, { withFileTypes: true });
+        for (const entry of entries) {
+          const next = rel ? path.join(rel, entry.name) : entry.name;
+          if (entry.isDirectory()) await walk(path.join(current, entry.name), next);
+          else files.push(next);
+        }
+      }
+      await walk(from, "");
+      let done = 0;
+      for (const relative of files) {
+        const source = path.join(from, relative);
+        const target = path.join(to, relative);
+        await fs.mkdir(path.dirname(target), { recursive: true });
+        await fs.copyFile(source, target);
+        done += 1;
+        send(Math.round((done / Math.max(files.length, 1)) * 90), relative);
+      }
       try {
         await fs.rm(from, { recursive: true, force: true, maxRetries: 8, retryDelay: 200 });
       } catch (removeError) {
@@ -318,6 +346,7 @@ ipcMain.handle("fs:move-folder", async (_event, input) => {
         await fs.rm(to, { recursive: true, force: true }).catch(() => undefined);
         return { ok: false, error: "Исходная папка осталась на месте, перенос отменён" };
       } catch {
+        send(100, folder);
         return { ok: true };
       }
     }
@@ -524,4 +553,144 @@ ipcMain.handle("ps:export", async (_event, program) => {
     await new Promise((resolve) => setTimeout(resolve, 400));
   }
   return { ok: false, error: "Photoshop не отдал кадр. Откройте документ и попробуйте снова." };
+});
+
+ipcMain.handle("fs:read-image", async (_event, file) => {
+  const target = String(file || "");
+  try {
+    const data = await fs.readFile(target);
+    if (data.length > 12_000_000) return { ok: false, error: "Файл больше 12 МБ" };
+    const ext = path.extname(target).toLowerCase();
+    const mime = ext === ".png" ? "image/png" : ext === ".webp" ? "image/webp" : ext === ".gif" ? "image/gif" : "image/jpeg";
+    return { ok: true, dataUrl: `data:${mime};base64,${data.toString("base64")}` };
+  } catch {
+    return { ok: false, error: "Не удалось прочитать изображение" };
+  }
+});
+
+ipcMain.handle("app:export-frame", async (_event, input) => {
+  const exe = String(input?.program || "");
+  const kind = String(input?.kind || "");
+  if (!exe) return { ok: false, error: "Укажите путь к программе в настройках" };
+  try {
+    await fs.access(exe);
+  } catch {
+    return { ok: false, error: "Программа по этому пути не найдена" };
+  }
+  const os = require("node:os");
+  const stamp = Date.now();
+  const out = path.join(os.tmpdir(), `cm-frame-${stamp}.png`);
+  const err = path.join(os.tmpdir(), `cm-frame-${stamp}.txt`);
+  const script = path.join(os.tmpdir(), `cm-export-${stamp}.jsx`);
+  const jsOut = out.replace(/\\/g, "/");
+  const jsErr = err.replace(/\\/g, "/");
+  const jsx =
+    kind === "aftereffects"
+      ? [
+          "#target aftereffects",
+          "var errFile = new File(" + JSON.stringify(jsErr) + ");",
+          "function fail(message) {",
+          "  errFile.open('w'); errFile.write(String(message)); errFile.close();",
+          "}",
+          "try {",
+          "  app.beginSuppressDialogs();",
+          "  var comp = null;",
+          "  if (app.project && app.project.activeItem && app.project.activeItem instanceof CompItem) comp = app.project.activeItem;",
+          "  if (!comp && app.project) {",
+          "    for (var i = 1; i <= app.project.numItems; i++) {",
+          "      var item = app.project.item(i);",
+          "      if (item instanceof CompItem && item.selected) { comp = item; break; }",
+          "    }",
+          "  }",
+          "  if (!comp) throw new Error('Откройте композицию в After Effects');",
+          "  var frame = new File(" + JSON.stringify(jsOut) + ");",
+          "  comp.saveFrameToPng(comp.time, frame);",
+          "  app.endSuppressDialogs(false);",
+          "} catch (e) {",
+          "  try { app.endSuppressDialogs(false); } catch (ignore) {}",
+          "  fail(e);",
+          "}",
+        ].join("\n")
+      : [
+          "#target premierepro",
+          "var errFile = new File(" + JSON.stringify(jsErr) + ");",
+          "function fail(message) {",
+          "  errFile.open('w'); errFile.write(String(message)); errFile.close();",
+          "}",
+          "try {",
+          "  app.enableQE();",
+          "  var seq = qe.project.getActiveSequence();",
+          "  if (!seq) throw new Error('Нет активной секвенции. Откройте её в Premiere.');",
+          "  var time = '00:00:00:00';",
+          "  try { if (seq.CTI && seq.CTI.timecode) time = seq.CTI.timecode; } catch (ignore) {}",
+          "  seq.exportFramePNG(time, " + JSON.stringify(jsOut) + ");",
+          "} catch (e) {",
+          "  fail(e);",
+          "}",
+        ].join("\n");
+  await fs.writeFile(script, jsx, "utf8");
+  const spawned = await new Promise((resolve) => {
+    const child = spawn(exe, ["-r", script], { detached: true, stdio: "ignore", windowsHide: false });
+    child.once("error", () => resolve(false));
+    child.once("spawn", () => {
+      child.unref();
+      resolve(true);
+    });
+  });
+  if (!spawned) return { ok: false, error: "Не удалось запустить программу" };
+  const started = Date.now();
+  while (Date.now() - started < 25000) {
+    try {
+      const stat = await fs.stat(out);
+      if (stat.size > 32) {
+        const data = await fs.readFile(out);
+        return { ok: true, dataUrl: `data:image/png;base64,${data.toString("base64")}` };
+      }
+    } catch {
+      /* file not ready */
+    }
+    if (Date.now() - started > 1200) {
+      try {
+        const note = (await fs.readFile(err, "utf8")).trim();
+        if (note) return { ok: false, error: note };
+      } catch {
+        /* script still running */
+      }
+    }
+    await new Promise((resolve) => setTimeout(resolve, 400));
+  }
+  let detail = "";
+  try {
+    detail = (await fs.readFile(err, "utf8")).trim();
+  } catch {
+    /* no error file */
+  }
+  return {
+    ok: false,
+    error:
+      detail ||
+      (kind === "aftereffects"
+        ? "After Effects не отдал кадр. Откройте композицию и повторите."
+        : "Premiere не отдал кадр. Откройте секвенцию и повторите."),
+  };
+});
+
+ipcMain.handle("app:version", () => app.getVersion());
+
+ipcMain.handle("app:install-update", async (_event, input) => {
+  const fileUrl = String(input?.url || "");
+  const token = String(input?.token || "");
+  if (!fileUrl) return { ok: false, error: "Нет адреса обновления" };
+  const dest = path.join(path.dirname(process.execPath), "ManagerCM.next.exe");
+  const response = await fetch(fileUrl, { headers: token ? { authorization: `Bearer ${token}` } : {} });
+  if (!response.ok) return { ok: false, error: "Не удалось скачать обновление" };
+  const data = Buffer.from(await response.arrayBuffer());
+  await fs.writeFile(dest, data);
+  const bat = path.join(require("node:os").tmpdir(), "cm-update.bat");
+  const current = process.execPath;
+  const script = `@echo off\r\ntimeout /t 2 /nobreak >nul\r\nmove /y "${dest}" "${current}"\r\nstart "" "${current}"\r\n`;
+  await fs.writeFile(bat, script);
+  spawn("cmd.exe", ["/c", bat], { detached: true, stdio: "ignore", windowsHide: true }).unref();
+  setTimeout(() => app.quit(), 300);
+  return { ok: true };
 });

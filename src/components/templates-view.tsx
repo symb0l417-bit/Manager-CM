@@ -1,6 +1,7 @@
 import { APP_META, STORAGE_TYPE_ID, toneBg } from "@/lib/format";
+import { glyphFor } from "@/lib/library";
 import { useSessionUser, useStudio } from "@/lib/store";
-import { AppGlyph, Button } from "@/components/ui";
+import { AppGlyph, Button, SvgMark } from "@/components/ui";
 
 export function TemplatesView({ embedded = false }: { embedded?: boolean }) {
   const types = useStudio((state) => state.types);
@@ -8,6 +9,8 @@ export function TemplatesView({ embedded = false }: { embedded?: boolean }) {
   const setModal = useStudio((state) => state.setModal);
   const deleteType = useStudio((state) => state.deleteType);
   const user = useSessionUser();
+  const icons = useStudio((state) => state.settings.icons ?? []);
+  const extras = useStudio((state) => state.settings.extraPrograms ?? []);
   const admin = user?.role === "admin";
 
   return (
@@ -21,17 +24,18 @@ export function TemplatesView({ embedded = false }: { embedded?: boolean }) {
       </div>
       <div className="grid gap-4 md:grid-cols-2">
         {types.map((type) => {
+          const glyph = glyphFor(type.iconId, icons);
           const count = projects.filter((project) => project.typeId === type.id).length;
           return (
             <article key={type.id} className="rounded-3xl border border-line bg-surface p-5 shadow-soft">
               <div className="flex items-start justify-between gap-3">
                 <div className="flex items-center gap-3">
                   <span className={`grid size-11 place-items-center rounded-2xl ${toneBg[type.tone]}`}>
-                    <AppGlyph id={type.appId} className="size-5" />
+                    {glyph ? <SvgMark svg={glyph.svg} className="size-5" /> : <AppGlyph id={type.appId} className="size-5" />}
                   </span>
                   <div>
                     <h2 className="font-semibold">{type.name}</h2>
-                    <p className="text-sm text-muted">{type.id === STORAGE_TYPE_ID ? "Стандартная категория" : APP_META[type.appId].label}</p>
+                    <p className="text-sm text-muted">{type.id === STORAGE_TYPE_ID ? "Стандартная категория" : APP_META[type.appId as keyof typeof APP_META]?.label ?? extras.find((item) => item.id === type.appId)?.name ?? type.name}</p>
                   </div>
                 </div>
                 {admin && type.id !== STORAGE_TYPE_ID && (

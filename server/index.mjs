@@ -1,7 +1,7 @@
 import { createReadStream } from "node:fs";
 import { createServer } from "node:http";
 import { randomBytes } from "node:crypto";
-import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -106,10 +106,15 @@ function publicState() {
   };
 }
 
-function auth(req) {
-  const header = req.headers.authorization || "";
-  const token = header.startsWith("Bearer ") ? header.slice(7) : "";
+function userFromToken(token) {
   return tokens.get(token) || null;
+}
+
+function auth(req, url) {
+  const header = req.headers.authorization || "";
+  const headerToken = header.startsWith("Bearer ") ? header.slice(7) : "";
+  const queryToken = url?.searchParams?.get("token") || "";
+  return userFromToken(headerToken || queryToken);
 }
 
 function send(res, status, body) {
@@ -142,6 +147,42 @@ const server = createServer(async (req, res) => {
   try {
     if (req.method === "OPTIONS") return send(res, 204, {});
     const url = new URL(req.url || "/", "http://localhost");
+    const user = auth(req, url);
+
+    if (req.method === "GET" && url.pathname.startsWith("/api/covers/")) {
+      if (!user) return send(res, 401, { error: "Нужен вход" });
+      const name = path.basename(url.pathname);
+      const file = path.join(dir, "covers", name);
+      try {
+        const data = await readFile(file);
+        res.writeHead(200, {
+          "content-type": "image/jpeg",
+          "cache-control": "no-cache",
+          "access-control-allow-origin": "*",
+        });
+        res.end(data);
+        return;
+      } catch {
+        return send(res, 404, { error: "Обложка не найдена" });
+      }
+    }
+
+    if (req.method === "GET" && url.pathname === "/api/update/file") {
+      if (!user) return send(res, 401, { error: "Нужен вход" });
+      const file = path.join(dir, "updates", "ManagerCM.exe");
+      try {
+        const data = await readFile(file);
+        res.writeHead(200, {
+          "content-type": "application/octet-stream",
+          "content-length": data.length,
+          "access-control-allow-origin": "*",
+        });
+        res.end(data);
+        return;
+      } catch {
+        return send(res, 404, { error: "Обновление не загружено" });
+      }
+    }
 
     if (req.method === "POST" && url.pathname === "/api/login") {
       const body = await readJson(req);
@@ -153,8 +194,53 @@ const server = createServer(async (req, res) => {
       return send(res, 200, { token, user: { ...person, password: "" }, state: publicState() });
     }
 
-    const user = auth(req);
     if (!user) return send(res, 401, { error: "Нужен вход" });
+
+    if (req.method === "POST" && url.pathname === "/api/covers") {
+      const body = await readJson(req);
+      const id = String(body.projectId || "").replace(/[^\w-]/g, "");
+      const match = String(body.dataUrl || "").match(/^data:image\/[\w+.-]+;base64,(.+)$/);
+      if (!id || !match) return send(res, 400, { error: "Нет изображения" });
+      const bytes = Buffer.from(match[1], "base64");
+      if (bytes.length > 2_000_000) return send(res, 413, { error: "Обложка слишком большая" });
+      const folder = path.join(dir, "covers");
+      await mkdir(folder, { recursive: true });
+      await writeFile(path.join(folder, `${id}.jpg`), bytes);
+      return send(res, 200, { path: `/api/covers/${id}.jpg` });
+    }
+
+    if (req.method === "DELETE" && url.pathname.startsWith("/api/covers/")) {
+      const id = path.basename(url.pathname).replace(/\.jpg$/i, "").replace(/[^\w-]/g, "");
+      if (id) await rm(path.join(dir, "covers", `${id}.jpg`), { force: true });
+      return send(res, 200, { ok: true });
+    }
+
+    if (req.method === "GET" && url.pathname === "/api/update") {
+      try {
+        return send(res, 200, JSON.parse(await readFile(path.join(dir, "updates", "version.json"), "utf8")));
+      } catch {
+        return send(res, 200, { version: "", size: 0 });
+      }
+    }
+
+    if (req.method === "POST" && url.pathname === "/api/update") {
+      if (user.role !== "admin") return send(res, 403, { error: "Только администратор" });
+      const version = String(req.headers["x-app-version"] || "").trim();
+      if (!version) return send(res, 400, { error: "Нет версии" });
+      const chunks = [];
+      let size = 0;
+      for await (const chunk of req) {
+        size += chunk.length;
+        if (size > 400 * 1024 * 1024) return send(res, 413, { error: "Файл больше 400 МБ" });
+        chunks.push(chunk);
+      }
+      const folder = path.join(dir, "updates");
+      await mkdir(folder, { recursive: true });
+      await writeFile(path.join(folder, "ManagerCM.exe"), Buffer.concat(chunks));
+      const meta = { version, size, at: new Date().toISOString() };
+      await writeFile(path.join(folder, "version.json"), JSON.stringify(meta));
+      return send(res, 200, meta);
+    }
 
     if (req.method === "GET" && url.pathname === "/api/state") {
       return send(res, 200, publicState());
@@ -214,6 +300,20 @@ function changesSince(revision) {
 }
 
 function applyOp(op, user) {
+  if (op?.bucket === "settings") {
+    if (user.role !== "admin" || !op.value || typeof op.value !== "object") return null;
+    const previous = db.settings || {};
+    db.settings = {
+      ...previous,
+      ...op.value,
+      appPaths: previous.appPaths,
+      theme: previous.theme,
+      accent: previous.accent,
+      customAccent: previous.customAccent,
+      archivePath: previous.archivePath,
+    };
+    return { kind: "put", bucket: "settings", id: "settings", value: sharedSettings(db.settings) };
+  }
   const buckets = ["people", "vaults", "types", "projects"];
   if (!op || !buckets.includes(op.bucket) || (op.kind !== "put" && op.kind !== "del")) return null;
   if (op.bucket === "types" && user.role !== "admin") return null;
@@ -236,6 +336,12 @@ function applyOp(op, user) {
   const clean = { ...value };
   delete clean.password;
   return { kind: "put", bucket: op.bucket, id, value: clean };
+}
+
+function sharedSettings(settings) {
+  const source = settings || {};
+  const { appPaths, theme, accent, customAccent, archivePath, ...rest } = source;
+  return rest;
 }
 
 await load();

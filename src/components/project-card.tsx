@@ -2,10 +2,10 @@ import { useState } from "react";
 import { ArrowUpRight, Check, PackageOpen } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { detectWorkingFile, formatSmart, statusClass, statusLabel, toneBg, typeLabel, workingCandidates } from "@/lib/format";
-import { fileToCover } from "@/lib/media";
+import { coverSrc } from "@/lib/remote";
 import { useStudio } from "@/lib/store";
 import type { Project } from "@/lib/types";
-import { AppGlyph, AvatarStack } from "@/components/ui";
+import { AppGlyph, AvatarStack, Mountains } from "@/components/ui";
 
 export function ProjectCard({ project }: { project: Project }) {
   const people = useStudio((state) => state.people);
@@ -16,7 +16,6 @@ export function ProjectCard({ project }: { project: Project }) {
   const toggleSelected = useStudio((state) => state.toggleSelected);
   const setDetail = useStudio((state) => state.setDetail);
   const setModal = useStudio((state) => state.setModal);
-  const setCover = useStudio((state) => state.setCover);
   const pushToast = useStudio((state) => state.pushToast);
   const [hot, setHot] = useState(false);
   const type = types.find((item) => item.id === project.typeId);
@@ -31,8 +30,15 @@ export function ProjectCard({ project }: { project: Project }) {
   async function take(file?: File) {
     if (!file) return;
     try {
-      const cover = await fileToCover(file);
-      setCover(project.id, cover, "upload");
+      const data = await file.arrayBuffer();
+      if (data.byteLength > 12_000_000) throw new Error("Файл больше 12 МБ");
+      const src = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result));
+        reader.onerror = () => reject(new Error("Не удалось прочитать файл"));
+        reader.readAsDataURL(file);
+      });
+      setModal({ kind: "crop", projectId: project.id, src });
     } catch (error) {
       pushToast(error instanceof Error ? error.message : "Не удалось загрузить");
     }
@@ -66,11 +72,9 @@ export function ProjectCard({ project }: { project: Project }) {
       >
         <div className="relative aspect-[16/9] bg-surface-2">
           {project.cover ? (
-            <img src={project.cover} alt={project.name} className="h-full w-full object-cover" draggable={false} />
+            <img src={coverSrc(project.cover)} alt={project.name} className="h-full w-full object-cover" draggable={false} />
           ) : (
-            <div className={cn("flex h-full items-end p-4", type ? toneBg[type.tone] : "bg-surface-2")}>
-              <span className="text-sm font-semibold">{type?.name ?? "Без обложки"}</span>
-            </div>
+            <Mountains />
           )}
           <span className={cn("absolute top-3 left-3 rounded-full px-2.5 py-1 text-xs font-semibold", project.archived ? "chip-photo" : statusClass(project.status))}>
             {project.archived ? "Архив" : statusLabel(project.status)}

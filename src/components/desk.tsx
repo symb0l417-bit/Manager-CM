@@ -1,6 +1,9 @@
-import { useEffect, useLayoutEffect } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
 import { applyAccent, statusLabel } from "@/lib/format";
 import { fitCover } from "@/lib/media";
+import { appVersion, installUpdate } from "@/lib/fs";
+import { fetchUpdateInfo, getServerUrl, getToken, updateFileUrl, uploadCover } from "@/lib/remote";
+import { APP_VERSION } from "@/lib/version";
 import { useStudio, useSessionUser } from "@/lib/store";
 import { LoginScreen } from "@/components/login-screen";
 import { Sidebar, MobileNav } from "@/components/sidebar";
@@ -36,6 +39,10 @@ export function Desk() {
   const setSelecting = useStudio((state) => state.setSelecting);
   const closeTransient = useStudio((state) => state.closeTransient);
   const hydrated = useStudio((state) => state.hydrated);
+  const transfer = useStudio((state) => state.transfer);
+  const pushToast = useStudio((state) => state.pushToast);
+  const [updateTo, setUpdateTo] = useState("");
+  const [localVersion, setLocalVersion] = useState(APP_VERSION);
 
   useEffect(() => {
     let live = true;
@@ -53,10 +60,20 @@ export function Desk() {
     const projects = useStudio.getState().projects.filter((project) => project.cover?.startsWith("data:"));
     void (async () => {
       const next = new Map<string, string>();
+      const online = Boolean(getServerUrl());
       for (const project of projects) {
         if (!project.cover) continue;
         const fitted = await fitCover(project.cover);
-        if (fitted !== project.cover) next.set(project.id, fitted);
+        if (online) {
+          try {
+            const stored = await uploadCover(project.id, fitted);
+            if (stored) next.set(project.id, stored);
+          } catch {
+            if (fitted !== project.cover) next.set(project.id, fitted);
+          }
+        } else if (fitted !== project.cover) {
+          next.set(project.id, fitted);
+        }
       }
       if (cancelled || next.size === 0) return;
       useStudio.setState((state) => ({
@@ -69,6 +86,25 @@ export function Desk() {
       cancelled = true;
     };
   }, [hydrated]);
+
+  useEffect(() => {
+    if (!hydrated || !user || !getServerUrl()) return;
+    let live = true;
+    void (async () => {
+      try {
+        const info = await fetchUpdateInfo();
+        const local = (await appVersion()) || APP_VERSION;
+        if (!live) return;
+        setLocalVersion(local);
+        if (info.version && isNewer(info.version, local)) setUpdateTo(info.version);
+      } catch {
+        /* сервер без обновлений */
+      }
+    })();
+    return () => {
+      live = false;
+    };
+  }, [hydrated, user]);
 
   useLayoutEffect(() => {
     document.documentElement.classList.toggle("dark", theme === "dark");
@@ -101,6 +137,22 @@ export function Desk() {
       <div className="flex min-w-0 flex-1 flex-col">
         <Topbar />
         <main key={view} className="anim-view min-h-0 flex-1 overflow-y-auto px-4 pb-24 md:px-6 md:pb-28">
+          {updateTo && (
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-3xl bg-ink px-4 py-3 text-bg">
+              <p className="text-sm">Доступна версия {updateTo}. Сейчас установлена {localVersion}.</p>
+              <button
+                type="button"
+                className="rounded-full bg-bg px-4 py-2 text-sm font-semibold text-ink"
+                onClick={() => {
+                  void installUpdate(updateFileUrl(), getToken()).then((result) => {
+                    if (!result.ok) pushToast(result.error ?? "Не удалось установить");
+                  });
+                }}
+              >
+                Установить и перезапустить
+              </button>
+            </div>
+          )}
           {view === "home" && <HomeView />}
           {view === "projects" && <ProjectsView />}
           {view === "files" && <FilesView />}
@@ -166,6 +218,33 @@ export function Desk() {
       )}
       <ProjectDrawer />
       <Modals />
+      {transfer && (
+        <div className="z-modal fixed inset-0 grid place-items-center bg-ink/45 px-4">
+          <div className="w-full max-w-sm rounded-3xl bg-surface p-6 text-ink shadow-soft">
+            <div className="flex items-center gap-3">
+              <span className="size-4 animate-spin rounded-full border-2 border-line border-t-ink" />
+              <p className="font-semibold">{transfer.label}</p>
+            </div>
+            <div className="mt-4 h-2 overflow-hidden rounded-full bg-surface-2">
+              <div className="h-full rounded-full bg-sky transition-all" style={{ width: `${Math.max(4, Math.min(100, transfer.percent))}%` }} />
+            </div>
+            <p className="mt-2 text-sm tabular-nums text-muted">{Math.round(transfer.percent)}%</p>
+          </div>
+        </div>
+      )}
     </div>
   );
+}
+
+function isNewer(remote: string, local: string) {
+  const parse = (value: string) => value.split(/[^\d]+/).filter(Boolean).map((part) => Number(part) || 0);
+  const left = parse(remote);
+  const right = parse(local);
+  const count = Math.max(left.length, right.length);
+  for (let index = 0; index < count; index += 1) {
+    const delta = (left[index] || 0) - (right[index] || 0);
+    if (delta > 0) return true;
+    if (delta < 0) return false;
+  }
+  return false;
 }

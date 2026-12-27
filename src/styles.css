@@ -23,12 +23,12 @@
 }
 
 :root {
-  --bg: #f3efe8;
-  --surface: #fffcf8;
-  --surface-2: #f6f1ea;
+  --bg: #e4e2de;
+  --surface: #f2f1ee;
+  --surface-2: #e7e5e1;
   --ink: #1e1b18;
-  --muted: #7d756c;
-  --line: #e4dcd2;
+  --muted: #6f6a64;
+  --line: #d2cfc9;
   --sky: #5e97c8;
   --sky-soft: #e3f0f8;
   --mark-line: #ffffff;

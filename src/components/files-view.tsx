@@ -1,10 +1,13 @@
 import { useEffect, useMemo, useState } from "react";
-import { ChevronLeft, ChevronRight, File, Folder, LayoutGrid, List, Rows3 } from "lucide-react";
+import { ChevronLeft, ChevronRight, Folder, LayoutGrid, List, Rows3 } from "lucide-react";
 import { filePath } from "@/lib/format";
-import { listDir, openDefault, type DirEntry } from "@/lib/fs";
+import { listDir, openDefault, readImageFile, type DirEntry } from "@/lib/fs";
+import { fileGlyph } from "@/lib/library";
 import { useSessionUser, useStudio } from "@/lib/store";
 import { cn } from "@/lib/cn";
+import { SvgMark } from "@/components/ui";
 
+const IMAGE_EXT = ["png", "jpg", "jpeg", "webp", "gif", "bmp"];
 type Mode = "list" | "grid" | "details";
 
 export function FilesView() {
@@ -15,6 +18,7 @@ export function FilesView() {
   const filesProjectId = useStudio((state) => state.filesProjectId);
   const setDetail = useStudio((state) => state.setDetail);
   const pushToast = useStudio((state) => state.pushToast);
+  const settings = useStudio((state) => state.settings);
   const [vaultId, setVaultId] = useState("all");
   const [projectId, setProjectId] = useState("");
   const [query, setQuery] = useState("");
@@ -25,6 +29,8 @@ export function FilesView() {
   const [error, setError] = useState("");
   const [history, setHistory] = useState<string[][]>([[]]);
   const [cursor, setCursor] = useState(0);
+  const [selected, setSelected] = useState<DirEntry | null>(null);
+  const [preview, setPreview] = useState("");
   const path = history[cursor] ?? [];
 
   const visibleVaults = vaults.filter((vault) => user && (user.role === "admin" || vault.memberIds.includes(user.id)) && !vault.disabled);
@@ -77,6 +83,30 @@ export function FilesView() {
     };
   }, [project, vault, path]);
 
+  useEffect(() => {
+    setSelected(null);
+    setPreview("");
+  }, [project?.id, path]);
+
+  useEffect(() => {
+    if (!selected || selected.kind !== "file" || !project || !vault) {
+      setPreview("");
+      return;
+    }
+    const ext = selected.name.split(".").pop()?.toLowerCase() ?? "";
+    if (!IMAGE_EXT.includes(ext)) {
+      setPreview("");
+      return;
+    }
+    let alive = true;
+    void readImageFile(filePath(vault, project, [...path, selected.name].join("\\"))).then((result) => {
+      if (alive) setPreview(result.ok && result.dataUrl ? result.dataUrl : "");
+    });
+    return () => {
+      alive = false;
+    };
+  }, [selected, project, vault, path]);
+
   if (!user) return null;
 
   function open(entry: DirEntry) {
@@ -87,6 +117,7 @@ export function FilesView() {
       const updated = [...trimmed, next];
       setHistory(updated);
       setCursor(updated.length - 1);
+      setSelected(null);
       return;
     }
     const relative = [...path, entry.name].join("\\");
@@ -94,6 +125,8 @@ export function FilesView() {
       pushToast(result.ok ? "Открыто программой Windows" : result.error ?? "Не удалось открыть");
     });
   }
+
+  const selectedGlyph = selected ? fileGlyph(selected.name, settings.fileIcons, settings.icons ?? []) : undefined;
 
   return (
     <div className="grid h-[calc(100dvh-7rem)] gap-4 pt-4 lg:grid-cols-[18rem_minmax(0,1fr)]">
@@ -134,7 +167,8 @@ export function FilesView() {
         </div>
       </aside>
 
-      <section className="flex min-h-0 flex-col rounded-3xl border border-line bg-surface p-4">
+      <section className="flex min-h-0 flex-col rounded-3xl border border-line bg-surface p-4 lg:flex-row lg:gap-4">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex min-w-0 items-center gap-2">
             <button type="button" aria-label="Назад" disabled={cursor === 0} onClick={() => setCursor((value) => Math.max(0, value - 1))} className="grid size-9 place-items-center rounded-full bg-surface-2 disabled:opacity-40">
@@ -195,17 +229,22 @@ export function FilesView() {
             <button
               key={entry.relative}
               type="button"
-              onClick={() => entry.kind === "dir" && open(entry)}
+              onClick={() => setSelected(entry)}
               onDoubleClick={() => open(entry)}
               className={cn(
                 "text-left",
                 mode === "grid" && "h-24 self-start rounded-2xl bg-surface-2 p-3",
                 mode === "list" && "flex w-full items-center gap-2 rounded-xl px-2 py-2 hover:bg-surface-2",
                 mode === "details" && "grid w-full grid-cols-[1fr_6rem] items-center gap-2 rounded-xl px-2 py-2 hover:bg-surface-2",
+                selected?.relative === entry.relative && "ring-2 ring-sky",
               )}
             >
               <span className="flex min-w-0 items-center gap-2">
-                {entry.kind === "dir" ? <Folder className="size-4 shrink-0" /> : <File className="size-4 shrink-0" />}
+                {entry.kind === "dir" ? (
+                  <Folder className="size-4 shrink-0" />
+                ) : (
+                  <FileMark name={entry.name} assigned={settings.fileIcons} custom={settings.icons ?? []} />
+                )}
                 <span className="truncate text-sm font-medium">{entry.name}</span>
               </span>
               {mode === "details" && (
@@ -214,9 +253,41 @@ export function FilesView() {
             </button>
           ))}
         </div>
+        </div>
+        <aside className="mt-4 w-full shrink-0 border-t border-line pt-4 lg:mt-0 lg:w-64 lg:border-l lg:border-t-0 lg:pl-4 lg:pt-0">
+          <h2 className="text-sm font-semibold">Предпросмотр</h2>
+          {!selected && <p className="mt-3 text-sm text-muted">Выберите файл, как в проводнике.</p>}
+          {selected && preview && <img src={preview} alt="" className="mt-3 aspect-video w-full rounded-2xl object-cover" />}
+          {selected && !preview && (
+            <div className="mt-3 grid aspect-video place-items-center rounded-2xl bg-surface-2">
+              {selected.kind === "dir" ? <Folder className="size-10" /> : selectedGlyph ? <SvgMark svg={selectedGlyph.svg} className="size-10" /> : <Folder className="size-10 opacity-40" />}
+            </div>
+          )}
+          {selected && (
+            <div className="mt-3">
+              <p className="truncate font-medium">{selected.name}</p>
+              <p className="text-sm text-muted">{selected.kind === "dir" ? "Папка" : formatSize(selected.size)}</p>
+              <p className="mt-2 text-xs text-muted">Двойной щелчок открывает файл.</p>
+            </div>
+          )}
+        </aside>
       </section>
     </div>
   );
+}
+
+function FileMark({
+  name,
+  assigned,
+  custom,
+}: {
+  name: string;
+  assigned?: Record<string, string>;
+  custom: { id: string; name: string; svg: string }[];
+}) {
+  const glyph = fileGlyph(name, assigned, custom);
+  if (!glyph) return <span className="inline-block size-4 shrink-0 rounded-sm bg-bg" />;
+  return <SvgMark svg={glyph.svg} className="size-4 shrink-0" />;
 }
 
 function formatSize(size?: number) {

@@ -1,74 +1,14 @@
 import { useEffect, useState } from "react";
-import { STORAGE_TYPE_ID, filePath, formatDay, latestProjectFile, statusLabel, toneBg, typeLabel } from "@/lib/format";
-import { listDir, materializeProject, openDefault, openInApp, projectFiles, type DirEntry } from "@/lib/fs";
+import { Archive, ArchiveRestore, Copy, FileSymlink, FolderInput, FolderOpen, Play, Trash2, X } from "lucide-react";
+import { STORAGE_TYPE_ID, filePath, formatDay, statusLabel, typeLabel } from "@/lib/format";
+import { listDir, openDefault, openInApp, readImageFile, type DirEntry } from "@/lib/fs";
+import { fileGlyph } from "@/lib/library";
+import { coverSrc } from "@/lib/remote";
 import { useSessionUser, useStudio } from "@/lib/store";
-import type { Status } from "@/lib/types";
-import { AppGlyph, Button, fieldClass } from "@/components/ui";
+import type { Project, Status, Vault } from "@/lib/types";
+import { Button, IconButton, Mountains, SvgMark, fieldClass } from "@/components/ui";
 
-function FileManager({
-  root,
-  folder,
-  onOpen,
-}: {
-  root: string;
-  folder: string;
-  onOpen: (relative: string) => void;
-}) {
-  const [entries, setEntries] = useState<DirEntry[]>([]);
-  const [error, setError] = useState("");
-  useEffect(() => {
-    let alive = true;
-    void listDir(root, folder).then((result) => {
-      if (!alive) return;
-      if (!result.ok) {
-        setError(result.error ?? "Не удалось прочитать папку");
-        setEntries([]);
-        return;
-      }
-      setError("");
-      setEntries(result.entries ?? []);
-    });
-    return () => {
-      alive = false;
-    };
-  }, [root, folder]);
-  if (error) return <p className="mt-2 text-sm text-muted">{error}</p>;
-  if (entries.length === 0) return <p className="mt-2 text-sm text-muted">Папка пустая или ещё не создана.</p>;
-  return (
-    <ul className="mt-2 grid gap-1">
-      {entries.map((entry) => (
-        <FileNode key={entry.relative} entry={entry} onOpen={onOpen} />
-      ))}
-    </ul>
-  );
-}
-
-function FileNode({ entry, onOpen }: { entry: DirEntry; onOpen: (relative: string) => void }) {
-  if (entry.kind === "dir") {
-    return (
-      <li>
-        <p className="px-2 py-1 text-sm font-medium">{entry.name}</p>
-        <ul className="ml-3 grid gap-1 border-l border-line pl-2">
-          {(entry.children ?? []).map((child) => (
-            <FileNode key={child.relative} entry={child} onOpen={onOpen} />
-          ))}
-        </ul>
-      </li>
-    );
-  }
-  return (
-    <li>
-      <button
-        type="button"
-        className="path w-full rounded-xl px-2 py-1 text-left hover:bg-surface-2"
-        onClick={() => onOpen(entry.relative)}
-        onDoubleClick={() => onOpen(entry.relative)}
-      >
-        {entry.name}
-      </button>
-    </li>
-  );
-}
+const IMAGE_EXT = ["png", "jpg", "jpeg", "webp", "gif", "bmp"];
 
 export function ProjectDrawer() {
   const detailId = useStudio((state) => state.detailId);
@@ -92,16 +32,19 @@ function DrawerBody({ projectId }: { projectId: string }) {
   const deleteVersion = useStudio((state) => state.deleteVersion);
   const archiveProjects = useStudio((state) => state.archiveProjects);
   const restoreProjects = useStudio((state) => state.restoreProjects);
+  const addComment = useStudio((state) => state.addComment);
   const saveType = useStudio((state) => state.saveType);
   const pushToast = useStudio((state) => state.pushToast);
   const user = useSessionUser();
   const [note, setNote] = useState("");
+  const [comment, setComment] = useState("");
   if (!project || !user) return null;
   const type = types.find((item) => item.id === project.typeId);
   const vault = vaults.find((item) => item.id === project.vaultId);
   if (!type || !vault) return null;
   const openFile = project.workingFile;
   const openPath = openFile ? filePath(vault, project, openFile) : "";
+  const comments = project.comments ?? [];
 
   async function copy(path: string) {
     try {
@@ -110,6 +53,16 @@ function DrawerBody({ projectId }: { projectId: string }) {
     } catch {
       pushToast(path);
     }
+  }
+
+  function openApp() {
+    if (!openFile) {
+      setModal({ kind: "working", projectId: project!.id });
+      return;
+    }
+    void openInApp(settings.appPaths[type!.appId], openPath).then((result) => {
+      pushToast(result.ok ? `Открыто в ${typeLabel(type)}` : result.error ?? "Не удалось открыть");
+    });
   }
 
   return (
@@ -122,95 +75,59 @@ function DrawerBody({ projectId }: { projectId: string }) {
         className="anim-drawer relative flex h-full w-full max-w-lg flex-col overflow-y-auto bg-surface shadow-soft"
       >
         <div className="p-5">
-          <div className="relative aspect-video overflow-hidden rounded-3xl bg-surface-2">
+          <button
+            type="button"
+            className="relative block aspect-video w-full overflow-hidden rounded-3xl bg-surface-2"
+            title="Сменить обложку"
+            onClick={() => setModal({ kind: "preview", projectId: project.id })}
+          >
             {project.cover ? (
-              <img src={project.cover} alt={project.name} className="h-full w-full object-cover" />
+              <img src={coverSrc(project.cover)} alt={project.name} className="h-full w-full object-cover" />
             ) : (
-              <div className={`flex h-full items-end p-4 ${toneBg[type.tone]}`}>
-                <AppGlyph id={type.appId} className="size-8" />
-              </div>
+              <Mountains />
             )}
-          </div>
+          </button>
           <div className="mt-4 flex items-start justify-between gap-3">
-            <div>
+            <div className="min-w-0">
               <p className="text-sm text-muted">{typeLabel(type)}</p>
-              <h2 className="text-2xl font-semibold">{project.name}</h2>
+              <h2 className="truncate text-2xl font-semibold">{project.name}</h2>
             </div>
-            <Button variant="ghost" size="sm" onClick={() => setDetail(null)}>
-              Закрыть
-            </Button>
+            <IconButton label="Закрыть" onClick={() => setDetail(null)}>
+              <X className="size-5" />
+            </IconButton>
           </div>
           <p className="path mt-3 text-muted">{openPath || "Рабочий файл не выбран"}</p>
-          <div className="mt-4 flex flex-col items-start gap-3">
-            <button type="button" className="text-sm text-sky" onClick={() => void copy(openPath || filePath(vault, project, ""))}>
-              Копировать путь
-            </button>
-            {openFile ? (
-              <button
-                type="button"
-                className="text-sm font-semibold text-ink"
-                onClick={() => {
-                  void openInApp(settings.appPaths[type.appId], openPath).then((result) => {
-                    pushToast(result.ok ? `Открыто в ${typeLabel(type)}` : result.error ?? "Не удалось открыть");
-                  });
-                }}
-              >
-                Открыть в {typeLabel(type)}
-              </button>
-            ) : null}
-            <button
-              type="button"
-              className="text-sm font-semibold text-ink"
-              onClick={() => setModal({ kind: "working", projectId: project.id })}
-            >
-              {openFile ? "Сменить рабочий файл" : "Выбрать рабочий файл"}
-            </button>
-            <button
-              type="button"
-              className="text-sm font-semibold text-ink"
-              onClick={() => {
-                void materializeProject({
-                  root: vault.path,
-                  folder: project.folderName,
-                  files: projectFiles(project.name, project.files[0] ?? type.templateFile, type.versioning),
-                }).then((result) => {
-                  pushToast(
-                    result.ok
-                      ? result.mode === "download"
-                        ? "Архив с папкой скачан"
-                        : "Папка создана"
-                      : result.error ?? "Не удалось создать",
-                  );
-                });
-              }}
-            >
-              Создать папку на диске
-            </button>
-            <button type="button" className="text-sm font-semibold text-ink" onClick={() => openInFiles(project.id)}>
-              Открыть в менеджере файлов
-            </button>
+          <div className="mt-3 flex flex-wrap gap-1">
+            <IconButton label={openFile && type.id !== STORAGE_TYPE_ID ? `Открыть в ${typeLabel(type)}` : "Выбрать рабочий файл"} onClick={openApp}>
+              <Play className="size-5" />
+            </IconButton>
+            {openFile && (
+              <IconButton label="Сменить рабочий файл" onClick={() => setModal({ kind: "working", projectId: project.id })}>
+                <FileSymlink className="size-5" />
+              </IconButton>
+            )}
+            <IconButton label="Копировать путь" onClick={() => void copy(openPath || filePath(vault, project, ""))}>
+              <Copy className="size-5" />
+            </IconButton>
+            <IconButton label="Открыть в менеджере файлов" onClick={() => openInFiles(project.id)}>
+              <FolderOpen className="size-5" />
+            </IconButton>
+            {project.archived ? (
+              <IconButton label="Вернуть из архива" onClick={() => restoreProjects([project.id])}>
+                <ArchiveRestore className="size-5" />
+              </IconButton>
+            ) : (
+              <IconButton label="В архив" onClick={() => archiveProjects([project.id])}>
+                <Archive className="size-5" />
+              </IconButton>
+            )}
+            <IconButton label="Переместить" onClick={() => setModal({ kind: "move", ids: [project.id] })}>
+              <FolderInput className="size-5" />
+            </IconButton>
+            <IconButton label="Удалить" className="text-danger" onClick={() => setModal({ kind: "delete", ids: [project.id] })}>
+              <Trash2 className="size-5" />
+            </IconButton>
           </div>
-
-          <section className="mt-6">
-            <h3 className="font-semibold">Файлы</h3>
-            <ul className="mt-2 grid gap-1">
-              {project.files.map((file) => (
-                <li key={file}>
-                  <button
-                    type="button"
-                    className="path w-full rounded-xl px-2 py-1 text-left hover:bg-surface-2"
-                    onDoubleClick={() => {
-                      void openDefault(filePath(vault, project, file)).then((result) => {
-                        pushToast(result.ok ? "Открыто программой Windows" : result.error ?? "Не удалось открыть");
-                      });
-                    }}
-                  >
-                    {file}
-                  </button>
-                </li>
-              ))}
-            </ul>
-          </section>
 
           <div className="mt-4 grid gap-3 sm:grid-cols-2">
             <label className="block text-sm">
@@ -263,40 +180,6 @@ function DrawerBody({ projectId }: { projectId: string }) {
             </div>
           </div>
 
-          <div className="mt-5 flex flex-wrap gap-2">
-            <Button
-              onClick={() => {
-                if (!openFile) {
-                  setModal({ kind: "working", projectId: project.id });
-                  return;
-                }
-                void openInApp(settings.appPaths[type.appId], openPath).then((result) => {
-                  pushToast(result.ok ? `Открыто в ${typeLabel(type)}` : result.error ?? "Не удалось открыть");
-                });
-              }}
-            >
-              {openFile && type.id !== STORAGE_TYPE_ID ? `Открыть в ${typeLabel(type)}` : "Выбрать рабочий файл"}
-            </Button>
-            <Button variant="soft" onClick={() => setModal({ kind: "preview", projectId: project.id })}>
-              Обложка
-            </Button>
-            {project.archived ? (
-              <Button variant="soft" onClick={() => restoreProjects([project.id])}>
-                Вернуть
-              </Button>
-            ) : (
-              <Button variant="soft" onClick={() => archiveProjects([project.id])}>
-                В архив
-              </Button>
-            )}
-            <Button variant="ghost" onClick={() => setModal({ kind: "move", ids: [project.id] })}>
-              Переместить
-            </Button>
-            <Button variant="danger" onClick={() => setModal({ kind: "delete", ids: [project.id] })}>
-              Удалить
-            </Button>
-          </div>
-
           <section className="mt-6">
             <h3 className="font-semibold">Версии</h3>
             {type.versioning ? (
@@ -335,6 +218,7 @@ function DrawerBody({ projectId }: { projectId: string }) {
                         folderPattern: type.folderPattern,
                         versioning: true,
                         versionPattern: type.versionPattern || "v{nn}",
+                        iconId: type.iconId,
                       })
                     }
                   >
@@ -349,20 +233,16 @@ function DrawerBody({ projectId }: { projectId: string }) {
                 <li key={version.id} className="rounded-2xl bg-surface-2 p-3">
                   <div className="flex items-center justify-between gap-2">
                     <p className="font-semibold">{version.label}</p>
-                    <button
-                      type="button"
-                      className="text-xs text-danger"
-                      onClick={() => deleteVersion(project.id, version.id)}
-                    >
-                      Удалить
-                    </button>
+                    <IconButton label="Удалить версию" className="size-8 text-danger" onClick={() => deleteVersion(project.id, version.id)}>
+                      <Trash2 className="size-4" />
+                    </IconButton>
                   </div>
                   {version.note && <p className="mt-1 text-sm">{version.note}</p>}
                   {version.files.map((file) => (
                     <button
                       key={file}
                       type="button"
-                      className="path mt-1 block text-muted"
+                      className="path mt-1 block text-left text-muted"
                       onClick={() => {
                         void openInApp(settings.appPaths[type.appId], filePath(vault, project, file)).then((result) => {
                           pushToast(result.ok ? `Открыто в ${typeLabel(type)}` : result.error ?? "Не удалось открыть");
@@ -376,8 +256,165 @@ function DrawerBody({ projectId }: { projectId: string }) {
               ))}
             </ul>
           </section>
+
+          <section className="mt-6">
+            <h3 className="font-semibold">Комментарии</h3>
+            <ul className="mt-2 grid gap-2">
+              {comments.length === 0 && <li className="text-sm text-muted">Комментариев пока нет. Их видит вся команда.</li>}
+              {comments.map((item) => {
+                const author = people.find((person) => person.id === item.userId);
+                return (
+                  <li key={item.id} className="rounded-2xl bg-surface-2 p-3">
+                    <p className="text-sm font-semibold">{author?.name ?? "Участник"}</p>
+                    <p className="mt-1 text-sm">{item.text}</p>
+                    <p className="mt-1 text-xs text-muted">{formatDay(item.createdAt)}</p>
+                  </li>
+                );
+              })}
+            </ul>
+            <form
+              className="mt-3 flex gap-2"
+              onSubmit={(event) => {
+                event.preventDefault();
+                addComment(project.id, comment);
+                setComment("");
+              }}
+            >
+              <input
+                className={fieldClass}
+                value={comment}
+                placeholder="Комментарий для команды"
+                onChange={(event) => setComment(event.target.value)}
+              />
+              <Button type="submit" variant="soft" className="shrink-0">
+                Добавить
+              </Button>
+            </form>
+          </section>
+
+          <ProjectFiles vault={vault} project={project} />
         </div>
       </aside>
     </div>
+  );
+}
+
+function ProjectFiles({ vault, project }: { vault: Vault; project: Project }) {
+  const settings = useStudio((state) => state.settings);
+  const pushToast = useStudio((state) => state.pushToast);
+  const [pathParts, setPathParts] = useState<string[]>([]);
+  const [entries, setEntries] = useState<DirEntry[]>([]);
+  const [error, setError] = useState("");
+  const [selected, setSelected] = useState<DirEntry | null>(null);
+  const [preview, setPreview] = useState("");
+  const relativeFolder = [project.folderName, ...pathParts].join("\\");
+
+  useEffect(() => {
+    let alive = true;
+    void listDir(vault.path, relativeFolder).then((result) => {
+      if (!alive) return;
+      if (!result.ok) {
+        setError(result.error ?? "Папка не найдена");
+        setEntries([]);
+        return;
+      }
+      setError("");
+      setEntries(result.entries ?? []);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [vault.path, relativeFolder]);
+
+  useEffect(() => {
+    if (!selected || selected.kind !== "file") {
+      setPreview("");
+      return;
+    }
+    const ext = selected.name.split(".").pop()?.toLowerCase() ?? "";
+    if (!IMAGE_EXT.includes(ext)) {
+      setPreview("");
+      return;
+    }
+    let alive = true;
+    const file = [...pathParts, selected.name].join("\\");
+    void readImageFile(filePath(vault, project, file)).then((result) => {
+      if (alive) setPreview(result.ok && result.dataUrl ? result.dataUrl : "");
+    });
+    return () => {
+      alive = false;
+    };
+  }, [selected, vault, project, pathParts]);
+
+  function open(entry: DirEntry) {
+    if (entry.kind === "dir") {
+      setPathParts((parts) => [...parts, entry.name]);
+      setSelected(null);
+      return;
+    }
+    void openDefault(filePath(vault, project, [...pathParts, entry.name].join("\\"))).then((result) => {
+      pushToast(result.ok ? "Открыто программой Windows" : result.error ?? "Не удалось открыть");
+    });
+  }
+
+  const glyph = selected ? fileGlyph(selected.name, settings.fileIcons, settings.icons ?? []) : undefined;
+
+  return (
+    <section className="mt-6 border-t border-line pt-5">
+      <div className="flex items-center justify-between gap-2">
+        <h3 className="font-semibold">Файлы</h3>
+        {pathParts.length > 0 && (
+          <button type="button" className="text-sm text-muted" onClick={() => { setPathParts((parts) => parts.slice(0, -1)); setSelected(null); }}>
+            Назад
+          </button>
+        )}
+      </div>
+      <p className="path mt-1 text-xs text-muted">
+        {project.folderName}
+        {pathParts.length ? `\\${pathParts.join("\\")}` : ""}
+      </p>
+      <p className="mt-1 text-xs text-muted">Щелчок — предпросмотр, двойной щелчок — открыть.</p>
+      {error && <p className="mt-2 text-sm text-muted">{error}</p>}
+      {!error && entries.length === 0 && <p className="mt-2 text-sm text-muted">Папка пустая или ещё не создана.</p>}
+      <div className="mt-3 overflow-hidden rounded-2xl border border-line">
+        <div className="grid min-h-36 gap-3 p-3 sm:grid-cols-[minmax(0,1fr)_9rem]">
+          <ul className="max-h-56 overflow-y-auto">
+            {entries.map((entry) => {
+              const icon = fileGlyph(entry.name, settings.fileIcons, settings.icons ?? []);
+              const on = selected?.relative === entry.relative;
+              return (
+                <li key={entry.relative}>
+                  <button
+                    type="button"
+                    className={`flex w-full items-center gap-2 rounded-xl px-2 py-1.5 text-left text-sm ${on ? "bg-sky-soft" : "hover:bg-surface-2"}`}
+                    onClick={() => setSelected(entry)}
+                    onDoubleClick={() => open(entry)}
+                  >
+                    {entry.kind === "dir" ? (
+                      <FolderOpen className="size-4 shrink-0" />
+                    ) : icon ? (
+                      <SvgMark svg={icon.svg} className="size-4 shrink-0" />
+                    ) : (
+                      <span className="size-4 shrink-0 rounded-sm bg-surface-2" />
+                    )}
+                    <span className="truncate">{entry.name}</span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+          <div className="grid content-start gap-2 rounded-xl bg-surface-2 p-2">
+            {!selected && <p className="text-xs text-muted">Файл не выбран</p>}
+            {selected && preview && <img src={preview} alt="" className="aspect-video w-full rounded-lg object-cover" />}
+            {selected && !preview && (
+              <div className="grid aspect-video place-items-center rounded-lg bg-surface">
+                {selected.kind === "dir" ? <FolderOpen className="size-8" /> : glyph ? <SvgMark svg={glyph.svg} className="size-8" /> : <FolderOpen className="size-8 opacity-40" />}
+              </div>
+            )}
+            {selected && <p className="truncate text-xs font-medium">{selected.name}</p>}
+          </div>
+        </div>
+      </div>
+    </section>
   );
 }

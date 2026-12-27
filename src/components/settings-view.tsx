@@ -1,22 +1,26 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ACCENTS, APP_META, applyPattern, NAME_TOKENS, namingVars } from "@/lib/format";
-import { pickProgram, pickRoot } from "@/lib/fs";
-import { getServerUrl } from "@/lib/remote";
+import { appVersion, pickProgram, pickRoot } from "@/lib/fs";
+import { FILE_ICONS, TYPE_ICONS, defaultFileIcons, safeSvg } from "@/lib/library";
+import { getServerUrl, uploadUpdate } from "@/lib/remote";
 import { useSessionUser, useStudio } from "@/lib/store";
-import type { AppId } from "@/lib/types";
-import { Button, fieldClass, Toggle } from "@/components/ui";
+import type { ExtraProgram } from "@/lib/types";
+import { APP_VERSION } from "@/lib/version";
+import { Button, SvgMark, fieldClass, Toggle } from "@/components/ui";
 import { TemplatesView } from "@/components/templates-view";
 import { UsersView } from "@/components/users-view";
 
-const APPS = Object.keys(APP_META) as AppId[];
+const APPS = Object.keys(APP_META) as (keyof typeof APP_META)[];
 const SECTIONS = [
   { id: "theme", label: "Тема" },
   { id: "folders", label: "Папки" },
   { id: "programs", label: "Программы" },
+  { id: "icons", label: "Иконки" },
   { id: "templates", label: "Типы проектов" },
   { id: "team", label: "Команда" },
   { id: "canvas", label: "Холст Photoshop" },
   { id: "server", label: "Сервер" },
+  { id: "updates", label: "Обновление" },
   { id: "demo", label: "Демо" },
 ] as const;
 
@@ -27,8 +31,22 @@ export function SettingsView() {
   const resetDemo = useStudio((state) => state.resetDemo);
   const connectServer = useStudio((state) => state.connectServer);
   const [serverUrl, setUrl] = useState(getServerUrl());
+  const [programName, setProgramName] = useState("");
+  const [programExt, setProgramExt] = useState(".txt");
+  const [programKind, setProgramKind] = useState<ExtraProgram["exportKind"]>("none");
+  const [programPath, setProgramPath] = useState("");
+  const [iconExt, setIconExt] = useState("");
+  const [release, setRelease] = useState("");
+  const [packageFile, setPackageFile] = useState<File | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [installed, setInstalled] = useState(APP_VERSION);
   const user = useSessionUser();
   const [section, setSection] = useState<(typeof SECTIONS)[number]["id"]>("theme");
+  useEffect(() => {
+    void appVersion().then((value) => {
+      if (value) setInstalled(value);
+    });
+  }, []);
   if (!user) return null;
   const admin = user.role === "admin";
   const sample = applyPattern(
@@ -213,7 +231,102 @@ export function SettingsView() {
                 );
               })}
             </div>
+            <div className="mt-6 border-t border-line pt-5">
+              <h3 className="font-semibold">Свои программы</h3>
+              <p className="mt-1 text-sm text-muted">Имя, расширение и способ снять кадр. Путь к exe хранится только на этом компьютере.</p>
+              <div className="mt-3 grid gap-3">
+                {(settings.extraPrograms ?? []).map((program) => (
+                  <div key={program.id} className="rounded-2xl bg-surface-2 p-3">
+                    <div className="mb-2 flex items-center justify-between gap-2">
+                      <span className="text-sm font-medium">{program.name} · {program.ext}</span>
+                      {admin && (
+                        <Button
+                          variant="danger"
+                          size="sm"
+                          onClick={() => {
+                            const appPaths = { ...settings.appPaths };
+                            delete appPaths[program.id];
+                            updateSettings({
+                              extraPrograms: (settings.extraPrograms ?? []).filter((item) => item.id !== program.id),
+                              appPaths,
+                            });
+                          }}
+                        >
+                          Удалить
+                        </Button>
+                      )}
+                    </div>
+                    <div className="flex gap-2">
+                      <input
+                        className={fieldClass}
+                        value={settings.appPaths[program.id] ?? ""}
+                        disabled={!admin}
+                        placeholder="C:\\Program Files\\App\\app.exe"
+                        onChange={(event) =>
+                          updateSettings({ appPaths: { ...settings.appPaths, [program.id]: event.target.value } })
+                        }
+                      />
+                      {admin && (
+                        <Button
+                          variant="soft"
+                          className="shrink-0"
+                          onClick={() => {
+                            void pickProgram().then((picked) => {
+                              if (picked) updateSettings({ appPaths: { ...settings.appPaths, [program.id]: picked } });
+                            });
+                          }}
+                        >
+                          Проводник
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+              {admin && (
+                <form
+                  className="mt-4 grid gap-2"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    const name = programName.trim();
+                    if (!name) return;
+                    const ext = programExt.trim().startsWith(".") ? programExt.trim() : `.${programExt.trim()}`;
+                    const id = `app-${Date.now()}`;
+                    updateSettings({
+                      extraPrograms: [...(settings.extraPrograms ?? []), { id, name, ext, exportKind: programKind }],
+                      appPaths: { ...settings.appPaths, [id]: programPath },
+                      appEnabled: { ...(settings.appEnabled ?? {}), [id]: true },
+                    });
+                    setProgramName("");
+                    setProgramPath("");
+                  }}
+                >
+                  <div className="grid gap-2 sm:grid-cols-3">
+                    <input className={fieldClass} value={programName} placeholder="Название" onChange={(event) => setProgramName(event.target.value)} />
+                    <input className={fieldClass} value={programExt} placeholder=".ext" onChange={(event) => setProgramExt(event.target.value)} />
+                    <select className={fieldClass} value={programKind} onChange={(event) => setProgramKind(event.target.value as ExtraProgram["exportKind"])}>
+                      <option value="none">Без экспорта кадра</option>
+                      <option value="photoshop">Как Photoshop</option>
+                      <option value="premiere">Как Premiere</option>
+                      <option value="aftereffects">Как After Effects</option>
+                      <option value="blender">Как Blender</option>
+                    </select>
+                  </div>
+                  <div className="flex gap-2">
+                    <input className={fieldClass} value={programPath} placeholder="Путь к exe на этом ПК" onChange={(event) => setProgramPath(event.target.value)} />
+                    <Button type="button" variant="soft" className="shrink-0" onClick={() => void pickProgram().then((picked) => picked && setProgramPath(picked))}>
+                      Проводник
+                    </Button>
+                    <Button type="submit" className="shrink-0">Добавить</Button>
+                  </div>
+                </form>
+              )}
+            </div>
           </div>
+        )}
+
+        {section === "icons" && (
+          <IconSettings admin={admin} iconExt={iconExt} setIconExt={setIconExt} />
         )}
 
         {section === "canvas" && (
@@ -328,6 +441,45 @@ export function SettingsView() {
           </div>
         )}
 
+        {section === "updates" && (
+          <div>
+            <h2 className="font-semibold">Обновление</h2>
+            <p className="mt-1 text-sm text-muted">Установлена версия {installed}. Администратор кладёт новый exe на сервер, у остальных появляется кнопка установки.</p>
+            {admin ? (
+              <form
+                className="mt-4 grid gap-3"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  if (!packageFile || !release.trim()) return;
+                  setBusy(true);
+                  void uploadUpdate(packageFile, release.trim())
+                    .then(() => {
+                      setPackageFile(null);
+                      useStudio.getState().pushToast(`Версия ${release.trim()} загружена`);
+                    })
+                    .catch((error: unknown) => {
+                      useStudio.getState().pushToast(error instanceof Error ? error.message : "Не удалось загрузить");
+                    })
+                    .finally(() => setBusy(false));
+                }}
+              >
+                <input className={fieldClass} value={release} placeholder="0.2.1" onChange={(event) => setRelease(event.target.value)} />
+                <input
+                  className={fieldClass}
+                  type="file"
+                  accept=".exe,application/octet-stream"
+                  onChange={(event) => setPackageFile(event.target.files?.[0] ?? null)}
+                />
+                <Button type="submit" disabled={busy || !packageFile || !release.trim()}>
+                  {busy ? "Загружаю…" : "Загрузить на сервер"}
+                </Button>
+              </form>
+            ) : (
+              <p className="mt-3 text-sm text-muted">Загрузить новую версию может только администратор.</p>
+            )}
+          </div>
+        )}
+
         {section === "demo" && (
           <div>
             <h2 className="font-semibold">Демо-стол</h2>
@@ -336,6 +488,124 @@ export function SettingsView() {
               Восстановить демо
             </Button>
           </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function IconSettings({
+  admin,
+  iconExt,
+  setIconExt,
+}: {
+  admin: boolean;
+  iconExt: string;
+  setIconExt: (value: string) => void;
+}) {
+  const settings = useStudio((state) => state.settings);
+  const updateSettings = useStudio((state) => state.updateSettings);
+  const custom = settings.icons ?? [];
+  const library = [
+    ...TYPE_ICONS,
+    ...FILE_ICONS.map((item) => ({ id: `file-${item.ext}`, name: item.name, svg: item.svg })),
+    ...custom,
+  ];
+  const assigned = { ...defaultFileIcons(), ...(settings.fileIcons ?? {}) };
+  const extensions = Array.from(new Set([...FILE_ICONS.map((item) => item.ext), ...Object.keys(assigned)]));
+
+  return (
+    <div className="grid gap-6">
+      <div>
+        <h2 className="font-semibold">Библиотека иконок</h2>
+        <p className="mt-1 text-sm text-muted">15 знаков для типов и 10 для файлов. Свой SVG попадает в ту же библиотеку.</p>
+        <div className="mt-3 flex flex-wrap gap-2">
+          {library.map((icon) => (
+            <span key={icon.id} title={icon.name} className="grid size-10 place-items-center rounded-xl bg-surface-2">
+              <SvgMark svg={icon.svg} className="size-5" />
+            </span>
+          ))}
+        </div>
+        {admin && (
+          <label className="mt-3 inline-flex cursor-pointer items-center gap-2 text-sm font-semibold">
+            Загрузить SVG
+            <input
+              type="file"
+              accept="image/svg+xml,.svg"
+              className="sr-only"
+              onChange={(event) => {
+                const file = event.target.files?.[0];
+                event.target.value = "";
+                if (!file) return;
+                void file.text().then((text) => {
+                  try {
+                    const svg = safeSvg(text);
+                    updateSettings({
+                      icons: [...custom, { id: `icon-${Date.now()}`, name: file.name.replace(/\.svg$/i, ""), svg }],
+                    });
+                  } catch (error) {
+                    useStudio.getState().pushToast(error instanceof Error ? error.message : "SVG не принят");
+                  }
+                });
+              }}
+            />
+          </label>
+        )}
+        {admin && custom.length > 0 && (
+          <div className="mt-3 flex flex-wrap gap-2">
+            {custom.map((icon) => (
+              <button
+                key={icon.id}
+                type="button"
+                className="rounded-full bg-surface-2 px-3 py-1 text-sm"
+                onClick={() => updateSettings({ icons: custom.filter((item) => item.id !== icon.id) })}
+              >
+                Удалить {icon.name}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+      <div>
+        <h3 className="font-semibold">Иконки файлов</h3>
+        <div className="mt-3 grid gap-2">
+          {extensions.map((ext) => (
+            <label key={ext} className="grid grid-cols-[5rem_1fr] items-center gap-2 text-sm">
+              <span className="font-medium">.{ext}</span>
+              <select
+                className={fieldClass}
+                disabled={!admin}
+                value={assigned[ext] ?? ""}
+                onChange={(event) =>
+                  updateSettings({
+                    fileIcons: { ...assigned, [ext]: event.target.value },
+                  })
+                }
+              >
+                <option value="">Без иконки</option>
+                {library.map((icon) => (
+                  <option key={icon.id} value={icon.id}>
+                    {icon.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ))}
+        </div>
+        {admin && (
+          <form
+            className="mt-3 flex gap-2"
+            onSubmit={(event) => {
+              event.preventDefault();
+              const ext = iconExt.trim().replace(/^\./, "").toLowerCase();
+              if (!ext) return;
+              updateSettings({ fileIcons: { ...assigned, [ext]: assigned[ext] ?? "" } });
+              setIconExt("");
+            }}
+          >
+            <input className={fieldClass} value={iconExt} placeholder="новое расширение" onChange={(event) => setIconExt(event.target.value)} />
+            <Button type="submit" variant="soft" className="shrink-0">Добавить</Button>
+          </form>
         )}
       </div>
     </div>

@@ -2,7 +2,7 @@ export type Role = "admin" | "user";
 export type Tone = "sky" | "lilac" | "peach" | "mint";
 export type StorageKind = "personal" | "shared" | "archive";
 export type Status = "draft" | "progress" | "review" | "done";
-export type AppId = "photoshop" | "premiere" | "aftereffects" | "blender" | "vscode";
+export type AppId = "photoshop" | "premiere" | "aftereffects" | "blender" | "vscode" | (string & {});
 export type CoverSource = "auto" | "capture" | "upload";
 export type ViewId = "home" | "projects" | "storage" | "files" | "settings";
 
@@ -35,6 +35,7 @@ export type ProjectType = {
   folderPattern: string;
   versioning: boolean;
   versionPattern: string;
+  iconId?: string;
 };
 
 export type Version = {
@@ -43,6 +44,13 @@ export type Version = {
   createdAt: string;
   note: string;
   files: string[];
+};
+
+export type Comment = {
+  id: string;
+  userId: string;
+  text: string;
+  createdAt: string;
 };
 
 export type Project = {
@@ -62,6 +70,7 @@ export type Project = {
   versions: Version[];
   files: string[];
   workingFile?: string | null;
+  comments?: Comment[];
 };
 
 export type CanvasPreset = {
@@ -70,6 +79,15 @@ export type CanvasPreset = {
   width: number;
   height: number;
 };
+
+export type ExtraProgram = {
+  id: string;
+  name: string;
+  ext: string;
+  exportKind: "photoshop" | "premiere" | "aftereffects" | "blender" | "none";
+};
+
+export type IconAsset = { id: string; name: string; svg: string };
 
 export type Settings = {
   theme: "light" | "dark";
@@ -82,6 +100,9 @@ export type Settings = {
   appEnabled: Record<AppId, boolean>;
   canvasPresets: CanvasPreset[];
   canvasPresetId: string;
+  extraPrograms?: ExtraProgram[];
+  icons?: IconAsset[];
+  fileIcons?: Record<string, string>;
 };
 
 export type Filters = {
@@ -105,6 +126,7 @@ export type Modal =
   | { kind: "vault"; vaultId?: string }
   | { kind: "import"; vaultId: string }
   | { kind: "working"; projectId: string }
+  | { kind: "crop"; projectId: string; src: string }
   | { kind: "user"; userId?: string };
 
 export type TypeInput = {
@@ -116,6 +138,7 @@ export type TypeInput = {
   folderPattern: string;
   versioning: boolean;
   versionPattern: string;
+  iconId?: string;
 };
 
 export type VaultInput = {
@@ -140,7 +163,7 @@ export type UserInput = {
 
 export const defaultFilters: Filters = {
   query: "",
-  status: "all",
+  status: "progress",
   assigneeId: "all",
   typeId: "all",
   date: "all",

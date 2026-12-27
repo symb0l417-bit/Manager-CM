@@ -16,9 +16,10 @@ import {
   templateFileName,
   uniqueFolder,
 } from "@/lib/format";
-import { getServerUrl, remoteLogin, setServerUrl, setToken, syncChanges, type SyncOp } from "@/lib/remote";
+import { getServerUrl, remoteLogin, removeCover, setServerUrl, setToken, syncChanges, uploadCover, type SyncOp } from "@/lib/remote";
 import { createSeed } from "@/lib/seed";
-import { copyVersion, materializeProject, moveFolder, openInApp, projectFiles } from "@/lib/fs";
+import { copyVersion, materializeProject, moveFolder, openInApp, projectFiles, readImageFile, watchMoveProgress } from "@/lib/fs";
+import { fitCover } from "@/lib/media";
 import {
   defaultFilters,
   type Filters,
@@ -149,6 +150,7 @@ export type StudioState = Data & {
   filesProjectId: string | null;
   modal: Modal | null;
   toasts: Toast[];
+  transfer: { label: string; percent: number } | null;
   login: (userId: string, password: string) => boolean;
   loginWithName: (login: string, password: string, api?: string) => Promise<boolean>;
   connectServer: (url: string) => Promise<void>;
@@ -181,7 +183,8 @@ export type StudioState = Data & {
     patch: Partial<Pick<Project, "name" | "status" | "assigneeIds">>,
   ) => void;
   patchProjects: (ids: string[], patch: Partial<Pick<Project, "status" | "assigneeIds">>) => void;
-  setCover: (id: string, cover: string, source: Project["coverSource"]) => void;
+  setCover: (id: string, cover: string | null, source: Project["coverSource"], quiet?: boolean) => void;
+  addComment: (id: string, text: string) => void;
   addVersion: (id: string, note: string) => void;
   archiveProjects: (ids: string[]) => void;
   deleteVersion: (projectId: string, versionId: string) => void;
@@ -193,7 +196,7 @@ export type StudioState = Data & {
   saveVault: (input: VaultInput) => void;
   importProjects: (
     vaultId: string,
-    folders: { name: string; files: string[]; versions: { label: string; files: string[] }[]; updatedAt: string }[],
+    folders: { name: string; files: string[]; images?: string[]; versions: { label: string; files: string[] }[]; updatedAt: string }[],
   ) => void;
   deleteVault: (id: string) => void;
   disableVault: (id: string) => void;
@@ -221,11 +224,23 @@ function requireAdmin(state: StudioState) {
 }
 
 const seed = createSeed();
+const blankSettings = {
+  ...seed.settings,
+  appPaths: { photoshop: "", premiere: "", aftereffects: "", blender: "", vscode: "" },
+  archivePath: "",
+  extraPrograms: [],
+  icons: [],
+  fileIcons: {},
+};
 
 export const useStudio = create<StudioState>()(
   persist(
     (set, get) => ({
-      ...seed,
+      people: [],
+      vaults: [],
+      types: [storageType("{date}_{name}")],
+      projects: [],
+      settings: blankSettings,
       hydrated: false,
       sessionUserId: null,
       view: "home",
@@ -236,6 +251,7 @@ export const useStudio = create<StudioState>()(
       filesProjectId: null,
       modal: null,
       toasts: [],
+      transfer: null,
 
       login: (userId, password) => {
         const person = get().people.find((item) => item.id === userId);
@@ -254,6 +270,8 @@ export const useStudio = create<StudioState>()(
 
       loginWithName: async (login, password, api) => {
         if (api !== undefined) setServerUrl(api);
+        const name = login.trim();
+        if (name) localStorage.setItem("cm-login", name);
         const url = getServerUrl();
         const keepLook = get().settings;
         if (url) {
@@ -268,7 +286,7 @@ export const useStudio = create<StudioState>()(
               vaults: mergeVaults(remoteVaults, get().vaults),
               types: withStorageType(result.state.types as StudioState["types"], keepLook.folderPattern),
               projects,
-              settings: keepLook,
+              settings: mergeSharedSettings(result.state.settings, keepLook),
               sessionUserId: result.user.id,
               view: "home",
               selecting: false,
@@ -501,22 +519,51 @@ export const useStudio = create<StudioState>()(
         }));
       },
 
-      setCover: (id, cover, source) => {
+      setCover: (id, cover, source, quiet) => {
+        void (async () => {
+          let stored = cover;
+          try {
+            if (!cover) {
+              if (getServerUrl()) await removeCover(id).catch(() => undefined);
+              stored = null;
+            } else if (cover.startsWith("data:")) {
+              const fitted = await fitCover(cover);
+              if (getServerUrl()) {
+                stored = (await uploadCover(id, fitted)) || null;
+                if (!stored) throw new Error("Сервер не принял обложку");
+              } else {
+                stored = fitted;
+              }
+            }
+          } catch (error) {
+            get().pushToast(error instanceof Error ? error.message : "Обложка не сохранилась на сервере");
+            return;
+          }
+          set((state) => ({
+            projects: state.projects.map((item) =>
+              item.id === id
+                ? { ...item, cover: stored, coverSource: stored ? source : null, updatedAt: new Date().toISOString() }
+                : item,
+            ),
+            modal: quiet ? state.modal : null,
+          }));
+          if (quiet) return;
+          if (!stored) get().pushToast("Обложка удалена");
+          else if (source === "auto") get().pushToast("Кадр сохранён как обложка");
+          else get().pushToast("Обложка обновлена");
+        })();
+      },
+
+      addComment: (id, text) => {
+        const body = text.trim();
+        const user = actorOf(get());
+        if (!user || !body) return;
+        const comment = { id: uid(), userId: user.id, text: body, createdAt: new Date().toISOString() };
         set((state) => ({
-          projects: state.projects.map((item) =>
-            item.id === id
-              ? { ...item, cover, coverSource: source, updatedAt: new Date().toISOString() }
-              : item,
+          projects: state.projects.map((project) =>
+            project.id === id ? { ...project, comments: [...(project.comments ?? []), comment], updatedAt: comment.createdAt } : project,
           ),
-          modal: null,
         }));
-        const text =
-          source === "auto"
-            ? "Кадр сохранён как обложка"
-            : source === "capture"
-              ? "Фрагмент стал обложкой"
-              : "Обложка обновлена";
-        get().pushToast(text);
       },
 
       addVersion: (id, note) => {
@@ -691,7 +738,12 @@ export const useStudio = create<StudioState>()(
           return;
         }
         void (async () => {
+          const stop = watchMoveProgress((data) => {
+            useStudio.setState({ transfer: { label: data.label, percent: data.percent } });
+          });
+          useStudio.setState({ transfer: { label: "Перенос", percent: 0 } });
           let done = 0;
+          try {
           for (const id of ids) {
             const project = get().projects.find((item) => item.id === id);
             if (!project) continue;
@@ -728,6 +780,10 @@ export const useStudio = create<StudioState>()(
           get().pushToast(
             done ? (vault.kind === "archive" ? "Перенесено в архив" : "Проекты перемещены") : "Ничего не перенесено",
           );
+          } finally {
+            stop();
+            useStudio.setState({ transfer: null });
+          }
         })();
       },
 
@@ -777,6 +833,7 @@ export const useStudio = create<StudioState>()(
                 id: uid(),
                 name,
                 appId: input.appId,
+                iconId: input.iconId,
                 templateFile,
                 tone: input.tone,
                 folderPattern,
@@ -930,6 +987,16 @@ export const useStudio = create<StudioState>()(
           filters: { ...current.filters, vaultId, status: "all" },
         }));
         get().pushToast(`Импортировано: ${created.length}`);
+        void (async () => {
+          for (const project of created) {
+            const source = folders.find((folder) => folder.name === project.folderName);
+            const image = source?.images?.[0];
+            const home = get().vaults.find((item) => item.id === project.vaultId);
+            if (!image || !home) continue;
+            const read = await readImageFile(filePath(home, project, image));
+            if (read.ok && read.dataUrl) get().setCover(project.id, read.dataUrl, "auto", true);
+          }
+        })();
       },
 
       deleteVault: (id) => {
@@ -1159,6 +1226,27 @@ let synced: Record<"people" | "vaults" | "types" | "projects", Array<{ id: strin
   projects: [],
 };
 
+let syncedSettings = "";
+
+function sharedSlice(settings: StudioState["settings"]) {
+  const { appPaths, theme, accent, customAccent, archivePath, ...rest } = settings;
+  return rest;
+}
+
+function mergeSharedSettings(remote: unknown, local: StudioState["settings"]): StudioState["settings"] {
+  const incoming = (remote && typeof remote === "object" ? remote : {}) as Partial<StudioState["settings"]>;
+  const paths = { ...(incoming.appPaths ?? {}), ...local.appPaths };
+  return {
+    ...local,
+    ...incoming,
+    theme: local.theme,
+    accent: local.accent,
+    customAccent: local.customAccent,
+    archivePath: local.archivePath,
+    appPaths: paths,
+  };
+}
+
 function wireItem(bucket: SyncOp["bucket"], item: { id: string; cover?: string | null; coverSource?: string | null; password?: string }) {
   if (bucket === "people") {
     const { password: _password, ...rest } = item;
@@ -1177,9 +1265,10 @@ function rememberSync(state: StudioState) {
     types: state.types.map((item) => wireItem("types", item)),
     projects: state.projects.map((item) => wireItem("projects", item)),
   };
+  syncedSettings = JSON.stringify(sharedSlice(state.settings));
 }
 
-function diffBucket(bucket: SyncOp["bucket"], current: Array<{ id: string }>): SyncOp[] {
+function diffBucket(bucket: Exclude<SyncOp["bucket"], "settings">, current: Array<{ id: string }>): SyncOp[] {
   const previous = synced[bucket];
   const ops: SyncOp[] = [];
   const seen = new Set<string>();
@@ -1198,15 +1287,25 @@ function diffBucket(bucket: SyncOp["bucket"], current: Array<{ id: string }>): S
 }
 
 function collectOps(state: StudioState): SyncOp[] {
-  return [
+  const ops = [
     ...diffBucket("people", state.people),
     ...diffBucket("vaults", state.vaults),
     ...diffBucket("types", state.types),
     ...diffBucket("projects", state.projects),
   ];
+  const user = state.people.find((person) => person.id === state.sessionUserId);
+  const nextSettings = JSON.stringify(sharedSlice(state.settings));
+  if (user?.role === "admin" && nextSettings !== syncedSettings) {
+    ops.push({ kind: "put", bucket: "settings", id: "settings", value: JSON.parse(nextSettings) });
+  }
+  return ops;
 }
 
 function applySyncedOp(op: SyncOp) {
+  if (op.bucket === "settings") {
+    syncedSettings = JSON.stringify(op.value ?? {});
+    return;
+  }
   const list = synced[op.bucket];
   if (op.kind === "del") {
     synced[op.bucket] = list.filter((item) => item.id !== op.id);
@@ -1219,18 +1318,24 @@ function applySyncedOp(op: SyncOp) {
 }
 
 function applyRemoteOp(op: SyncOp) {
+  if (op.bucket === "settings") {
+    useStudio.setState((state) => ({ settings: mergeSharedSettings(op.value, state.settings) }));
+    syncedSettings = JSON.stringify(sharedSlice(useStudio.getState().settings));
+    return;
+  }
+  const bucket = op.bucket;
   useStudio.setState((state) => {
-    const list = state[op.bucket];
-    if (op.kind === "del") return { [op.bucket]: list.filter((item) => item.id !== op.id) };
+    const list = state[bucket];
+    if (op.kind === "del") return { [bucket]: list.filter((item) => item.id !== op.id) };
     const incoming = (op.value ?? { id: op.id }) as (typeof list)[number];
     const previous = list.find((item) => item.id === op.id);
     const value =
-      op.bucket === "projects"
+      bucket === "projects"
         ? mergeRemoteProjects([incoming as StudioState["projects"][number]], previous ? [previous as StudioState["projects"][number]] : [])[0]
         : incoming;
     const index = list.findIndex((item) => item.id === op.id);
     const next = index >= 0 ? list.map((item, itemIndex) => (itemIndex === index ? value : item)) : [...list, value];
-    return { [op.bucket]: next };
+    return { [bucket]: next };
   });
   applySyncedOp(op);
 }
@@ -1251,7 +1356,7 @@ async function flushSync() {
         vaults: mergeVaults(remoteVaults, local.vaults),
         types: withStorageType(result.state.types as StudioState["types"], local.settings.folderPattern),
         projects: mergeRemoteProjects(result.state.projects as StudioState["projects"], local.projects),
-        settings: local.settings,
+        settings: mergeSharedSettings(result.state.settings, local.settings),
       });
       revision = result.revision;
       rememberSync(useStudio.getState());
@@ -1276,7 +1381,8 @@ useStudio.subscribe((state, prev) => {
     state.people === prev.people &&
     state.vaults === prev.vaults &&
     state.types === prev.types &&
-    state.projects === prev.projects
+    state.projects === prev.projects &&
+    state.settings === prev.settings
   ) {
     return;
   }
@@ -1300,7 +1406,7 @@ setInterval(() => {
           vaults: mergeVaults(remoteVaults, local.vaults),
           types: withStorageType(result.state.types as StudioState["types"], local.settings.folderPattern),
           projects: mergeRemoteProjects(result.state.projects as StudioState["projects"], local.projects),
-          settings: local.settings,
+          settings: mergeSharedSettings(result.state.settings, local.settings),
         });
         revision = result.revision;
         rememberSync(useStudio.getState());

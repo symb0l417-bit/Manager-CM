@@ -15,17 +15,29 @@ import {
   toneBg,
   workingCandidates,
 } from "@/lib/format";
-import { cropToJpeg, fileToCover, fitCover, loadImage, renderAutoExport } from "@/lib/media";
-import { checkRoot, exportPhotoshopFrame, openInApp, pickFile, pickRoot, scanProjects } from "@/lib/fs";
+import { cropToJpeg, fitCover, loadImage, renderAutoExport } from "@/lib/media";
+import { checkRoot, exportAppFrame, openInApp, pickFile, pickRoot, scanProjects } from "@/lib/fs";
+import { coverSrc } from "@/lib/remote";
 import { useSessionUser, useStudio } from "@/lib/store";
 import type { AppId, Person, StorageKind, Tone } from "@/lib/types";
-import { AppGlyph, Button, Field, fieldClass, ModalFrame, Toggle } from "@/components/ui";
+import { TYPE_ICONS } from "@/lib/library";
+import { AppGlyph, Button, Field, fieldClass, ModalFrame, SvgMark, Toggle } from "@/components/ui";
+
+function exportKind(appId: string) {
+  if (appId === "photoshop" || appId === "premiere" || appId === "aftereffects" || appId === "blender") return appId;
+  return useStudio.getState().settings.extraPrograms?.find((item) => item.id === appId)?.exportKind ?? "none";
+}
+
+function settingsLabel(appId: string) {
+  return APP_META[appId as keyof typeof APP_META]?.label ?? useStudio.getState().settings.extraPrograms?.find((item) => item.id === appId)?.name ?? "Программа";
+}
 
 export function Modals() {
   const modal = useStudio((state) => state.modal);
   if (!modal) return null;
   if (modal.kind === "create") return <CreateForm vaultId={modal.vaultId} />;
   if (modal.kind === "preview") return <PreviewForm projectId={modal.projectId} />;
+  if (modal.kind === "crop") return <CropForm projectId={modal.projectId} src={modal.src} />;
   if (modal.kind === "capture") return <CaptureForm projectId={modal.projectId} />;
   if (modal.kind === "move") return <MoveForm ids={modal.ids} />;
   if (modal.kind === "delete") return <DeleteForm ids={modal.ids} />;
@@ -137,7 +149,7 @@ function CreateForm({ vaultId }: { vaultId?: string }) {
               >
                 <AppGlyph id={item.appId} className="size-4" />
                 <span className="mt-2 block text-sm font-semibold">{item.name}</span>
-                <span className="block text-xs text-muted">{item.id === STORAGE_TYPE_ID ? "Стандартная категория" : APP_META[item.appId].label}</span>
+                <span className="block text-xs text-muted">{item.id === STORAGE_TYPE_ID ? "Стандартная категория" : settingsLabel(item.appId)}</span>
               </button>
             ))}
           </div>
@@ -226,13 +238,24 @@ function PreviewForm({ projectId }: { projectId: string }) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   if (!project || !type) return null;
-  const meta = APP_META[type.appId];
+  const meta = APP_META[type.appId as keyof typeof APP_META] ?? {
+    label: settingsLabel(type.appId),
+    exportable: exportKind(type.appId) !== "none",
+    hint: "Кадр из программы или свой файл",
+  };
 
   async function onFile(file?: File) {
     if (!file) return;
     try {
-      const cover = await fileToCover(file);
-      setCover(projectId, cover, "upload");
+      if (!file.type.startsWith("image/")) throw new Error("Нужен файл изображения");
+      if (file.size > 12_000_000) throw new Error("Файл больше 12 МБ");
+      const src = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result));
+        reader.onerror = () => reject(new Error("Не удалось прочитать файл"));
+        reader.readAsDataURL(file);
+      });
+      setModal({ kind: "crop", projectId, src });
     } catch (error) {
       pushToast(error instanceof Error ? error.message : "Не удалось загрузить");
     }
@@ -241,14 +264,16 @@ function PreviewForm({ projectId }: { projectId: string }) {
   async function onAuto() {
     setBusy(true);
     try {
-      if (type?.appId === "photoshop") {
-        const settings = useStudio.getState().settings;
-        const exported = await exportPhotoshopFrame(settings.appPaths.photoshop);
+      const settings = useStudio.getState().settings;
+      const kind = exportKind(type?.appId ?? "");
+      const program = settings.appPaths[type?.appId ?? ""] || "";
+      if (kind === "photoshop" || kind === "premiere" || kind === "aftereffects") {
+        const exported = await exportAppFrame(program, kind);
         if (exported.ok && exported.dataUrl) {
           setCover(projectId, await fitCover(exported.dataUrl), "auto");
           return;
         }
-        pushToast(exported.error ?? "Кадр из Photoshop не получен");
+        pushToast(exported.error ?? "Кадр не получен");
         setBusy(false);
         return;
       }
@@ -320,6 +345,101 @@ function PreviewForm({ projectId }: { projectId: string }) {
             Выбрать файл
           </Button>
         </section>
+        {project.cover && (
+          <Button variant="danger" onClick={() => setCover(projectId, null, null)}>
+            Удалить обложку
+          </Button>
+        )}
+      </div>
+    </ModalFrame>
+  );
+}
+
+function CropForm({ projectId, src }: { projectId: string; src: string }) {
+  const setModal = useStudio((state) => state.setModal);
+  const setCover = useStudio((state) => state.setCover);
+  const pushToast = useStudio((state) => state.pushToast);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const start = useRef<{ x: number; y: number } | null>(null);
+  const [drag, setDrag] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const context = canvas.getContext("2d");
+    if (!context) return;
+    void loadImage(src)
+      .then((image) => {
+        const scale = Math.min(canvas.width / image.width, canvas.height / image.height);
+        const dw = image.width * scale;
+        const dh = image.height * scale;
+        context.clearRect(0, 0, canvas.width, canvas.height);
+        context.drawImage(image, (canvas.width - dw) / 2, (canvas.height - dh) / 2, dw, dh);
+      })
+      .catch(() => pushToast("Не удалось показать изображение"));
+  }, [pushToast, src]);
+
+  function point(event: PointerEvent<HTMLCanvasElement>) {
+    const rect = event.currentTarget.getBoundingClientRect();
+    return {
+      x: ((event.clientX - rect.left) / rect.width) * event.currentTarget.width,
+      y: ((event.clientY - rect.top) / rect.height) * event.currentTarget.height,
+    };
+  }
+
+  return (
+    <ModalFrame title="Кадрировать обложку" subtitle="Выделите область. Она сожмётся до 400×300." onClose={() => setModal(null)}>
+      <div className="relative">
+        <canvas
+          ref={canvasRef}
+          width={640}
+          height={360}
+          className="w-full cursor-crosshair rounded-2xl bg-surface-2"
+          onPointerDown={(event) => {
+            event.currentTarget.setPointerCapture(event.pointerId);
+            start.current = point(event);
+            setDrag(null);
+          }}
+          onPointerMove={(event) => {
+            if (!start.current) return;
+            const current = point(event);
+            setDrag({
+              x: Math.min(start.current.x, current.x),
+              y: Math.min(start.current.y, current.y),
+              w: Math.abs(current.x - start.current.x),
+              h: Math.abs(current.y - start.current.y),
+            });
+          }}
+          onPointerUp={() => {
+            start.current = null;
+          }}
+        />
+        {drag && drag.w > 2 && (
+          <div
+            className="pointer-events-none absolute border-2 border-sky"
+            style={{
+              left: `${(drag.x / 640) * 100}%`,
+              top: `${(drag.y / 360) * 100}%`,
+              width: `${(drag.w / 640) * 100}%`,
+              height: `${(drag.h / 360) * 100}%`,
+            }}
+          />
+        )}
+      </div>
+      <div className="mt-3 flex gap-2">
+        <Button
+          onClick={() => {
+            const canvas = canvasRef.current;
+            if (!canvas) return;
+            const rect = drag && drag.w > 8 && drag.h > 8 ? drag : { x: 0, y: 0, w: canvas.width, h: canvas.height };
+            setCover(projectId, cropToJpeg(canvas, rect), "upload");
+          }}
+        >
+          Сохранить
+        </Button>
+        <Button variant="ghost" onClick={() => setModal({ kind: "preview", projectId })}>
+          Назад
+        </Button>
       </div>
     </ModalFrame>
   );
@@ -343,7 +463,7 @@ function CaptureForm({ projectId }: { projectId: string }) {
     ctx.fillStyle = "#f3efe8";
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     if (project?.cover) {
-      void loadImage(project.cover)
+      void loadImage(coverSrc(project.cover))
         .then((image) => {
           if (!live) return;
           const scale = Math.max(canvas.width / image.width, canvas.height / image.height);
@@ -505,12 +625,12 @@ function LaunchedForm({ projectId, path }: { projectId: string; path?: string })
   if (!project || !type || !vault) return null;
   const target = path ?? filePath(vault, project, project.files[0] ?? "");
   return (
-    <ModalFrame title={APP_META[type.appId].label} subtitle="Файл шаблона уже на столе." onClose={() => setModal(null)}>
+    <ModalFrame title={settingsLabel(type.appId)} subtitle="Файл шаблона уже на столе." onClose={() => setModal(null)}>
       <div className={`grid size-12 place-items-center rounded-2xl ${toneBg[type.tone]}`}>
         <AppGlyph id={type.appId} className="size-6" />
       </div>
       <p className="mt-4 text-sm text-pretty">
-        Откроется {APP_META[type.appId].label}. В настройках должен быть путь к файлу программы.
+        Откроется {settingsLabel(type.appId)}. В настройках должен быть путь к файлу программы.
       </p>
       <p className="path mt-3 text-muted">{target}</p>
       <p className="path mt-1 text-muted">{settings.appPaths[type.appId] || "Путь к программе не задан"}</p>
@@ -550,6 +670,9 @@ function TypeForm({ typeId }: { typeId?: string }) {
   const [folderPattern, setFolderPattern] = useState(existing?.folderPattern ?? settings.folderPattern);
   const [versioning, setVersioning] = useState(existing?.versioning ?? false);
   const [versionPattern, setVersionPattern] = useState(existing?.versionPattern ?? "v{nn}");
+  const extra = settings.extraPrograms ?? [];
+  const customIcons = settings.icons ?? [];
+  const [iconId, setIconId] = useState(existing?.iconId ?? "folder");
 
   return (
     <ModalFrame title={existing ? "Тип проекта" : "Новый тип"} onClose={() => setModal(null)}>
@@ -566,6 +689,7 @@ function TypeForm({ typeId }: { typeId?: string }) {
             folderPattern,
             versioning,
             versionPattern,
+            iconId,
           });
         }}
       >
@@ -579,15 +703,33 @@ function TypeForm({ typeId }: { typeId?: string }) {
             onChange={(event) => {
               const next = event.target.value as AppId;
               setAppId(next);
-              if (!existing) setTemplateFile(`template${APP_META[next].ext}`);
+              if (!existing) {
+                const ext = APP_META[next as keyof typeof APP_META]?.ext ?? extra.find((item) => item.id === next)?.ext ?? "";
+                setTemplateFile(`template${ext}`);
+              }
             }}
           >
-            {(Object.keys(APP_META) as AppId[]).map((id) => (
+            {(Object.keys(APP_META) as AppId[]).concat(extra.map((item) => item.id)).map((id) => (
               <option key={id} value={id}>
-                {APP_META[id].label}
+                {settingsLabel(id)}
               </option>
             ))}
           </select>
+        </Field>
+        <Field label="Иконка">
+          <div className="flex flex-wrap gap-2">
+            {[...TYPE_ICONS, ...customIcons].map((icon) => (
+              <button
+                key={icon.id}
+                type="button"
+                title={icon.name}
+                onClick={() => setIconId(icon.id)}
+                className={`grid size-10 place-items-center rounded-xl ${iconId === icon.id ? "bg-ink text-bg" : "bg-surface-2"}`}
+              >
+                <SvgMark svg={icon.svg} className="size-5" />
+              </button>
+            ))}
+          </div>
         </Field>
         <Field label="Файл шаблона">
           <div className="flex gap-2">

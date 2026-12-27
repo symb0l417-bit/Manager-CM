@@ -1,12 +1,20 @@
 const { contextBridge, ipcRenderer } = require("electron");
 
 contextBridge.exposeInMainWorld("electronAPI", {
-  getVersion: () => ipcRenderer.invoke("app:get-version"),
   pickProgram: () => ipcRenderer.invoke("app:pick-program"),
   pickFile: () => ipcRenderer.invoke("app:pick-file"),
   openInApp: (input) => ipcRenderer.invoke("app:open", input),
   openDefault: (file) => ipcRenderer.invoke("app:open-default", file),
   exportPhotoshop: (program) => ipcRenderer.invoke("ps:export", program),
+  exportFrame: (input) => ipcRenderer.invoke("app:export-frame", input),
+  readImage: (file) => ipcRenderer.invoke("fs:read-image", file),
+  onMoveProgress: (callback) => {
+    const listener = (_event, data) => callback(data);
+    ipcRenderer.on("fs:move-progress", listener);
+    return () => ipcRenderer.removeListener("fs:move-progress", listener);
+  },
+  getVersion: () => ipcRenderer.invoke("app:version"),
+  installUpdate: (input) => ipcRenderer.invoke("app:install-update", input),
   pickDirectory: () => ipcRenderer.invoke("fs:pick-directory"),
   checkDirectory: (path) => ipcRenderer.invoke("fs:check-directory", path),
   moveFolder: (input) => ipcRenderer.invoke("fs:move-folder", input),

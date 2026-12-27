@@ -10,6 +10,7 @@ const TONE_HEX: Record<Tone, string> = {
 export function loadImage(src: string) {
   return new Promise<HTMLImageElement>((resolve, reject) => {
     const image = new Image();
+    if (/^https?:/i.test(src)) image.crossOrigin = "anonymous";
     image.onload = () => resolve(image);
     image.onerror = () => reject(new Error("Не удалось прочитать изображение"));
     image.src = src;
