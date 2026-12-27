@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type PointerEvent, type ReactNode } from "react";
-import { Aperture, Crop, FileImage, Film, Image as ImageIcon, Type, Upload } from "lucide-react";
+import { Aperture, Crop, FileImage, Film, Image as ImageIcon, Monitor, Type, Upload } from "lucide-react";
 import {
   APP_META,
   applyPattern,
@@ -240,16 +240,22 @@ function PreviewForm({ projectId }: { projectId: string }) {
   const [busy, setBusy] = useState(false);
   const [sources, setSources] = useState<CoverSources | null>(null);
   const [checking, setChecking] = useState(true);
+  const [shellShot, setShellShot] = useState<{ state: "idle" | "checking" | "ready" | "fail"; dataUrl?: string; error?: string }>({
+    state: "idle",
+  });
+  const folderName = project?.folderName ?? "";
+  const vaultPath = vault?.path ?? "";
+  const workingFile = project?.workingFile ?? "";
 
   useEffect(() => {
-    if (!project || !vault?.path) {
+    if (!folderName || !vaultPath) {
       setChecking(false);
       setSources(null);
       return;
     }
     let alive = true;
     setChecking(true);
-    void coverSources(vault.path, project.folderName).then((result) => {
+    void coverSources(vaultPath, folderName, workingFile).then((result) => {
       if (!alive) return;
       setSources(result);
       setChecking(false);
@@ -257,7 +263,25 @@ function PreviewForm({ projectId }: { projectId: string }) {
     return () => {
       alive = false;
     };
-  }, [project, vault]);
+  }, [folderName, vaultPath, workingFile]);
+
+  const shellRel = sources?.ok && sources.shell && sources.shellFile ? sources.shellFile.relative : "";
+  useEffect(() => {
+    if (!shellRel || !vaultPath || !folderName) {
+      setShellShot({ state: "idle" });
+      return;
+    }
+    let alive = true;
+    setShellShot({ state: "checking" });
+    void grabCover(vaultPath, folderName, shellRel, "shell").then((result) => {
+      if (!alive) return;
+      if (result.ok && result.dataUrl) setShellShot({ state: "ready", dataUrl: result.dataUrl });
+      else setShellShot({ state: "fail", error: result.error || "Проводник не дал эскиз" });
+    });
+    return () => {
+      alive = false;
+    };
+  }, [shellRel, vaultPath, folderName]);
 
   if (!project || !type) return null;
   const meta = APP_META[type.appId as keyof typeof APP_META] ?? {
@@ -269,6 +293,7 @@ function PreviewForm({ projectId }: { projectId: string }) {
   const imageOff = !ready || !sources?.image;
   const videoOff = !ready || !sources?.video || !sources.ffmpeg;
   const psdOff = !ready || !sources?.psd;
+  const shellOff = !ready || !sources?.shell || !sources.shellFile || shellShot.state !== "ready";
 
   function why(kind: "image" | "video" | "psd") {
     if (checking) return "Проверяем папку…";
@@ -280,6 +305,16 @@ function PreviewForm({ projectId }: { projectId: string }) {
       return sources.video.name;
     }
     return sources.psd ? sources.psd.name : "В папке нет PSD";
+  }
+
+  function whyShell() {
+    if (checking) return "Проверяем папку…";
+    if (!sources?.ok) return sources?.error || "Папка недоступна";
+    if (!sources.shell) return "Только на Windows";
+    if (!sources.shellFile) return "Нет видео, PSD или файла проекта";
+    if (shellShot.state === "fail") return shellShot.error || "Проводник не дал эскиз";
+    if (shellShot.state !== "ready") return "Ищем эскиз в проводнике…";
+    return sources.shellFile.name;
   }
 
   async function onFile(file?: File) {
@@ -388,6 +423,15 @@ function PreviewForm({ projectId }: { projectId: string }) {
           text={why("psd")}
           disabled={psdOff || busy}
           onClick={() => void applyDisk("psd")}
+        />
+        <CoverChoice
+          icon={<Monitor className="mt-0.5 size-5 text-sky" strokeWidth={1.75} />}
+          title="Эскиз Windows"
+          text={whyShell()}
+          disabled={shellOff || busy}
+          onClick={() => {
+            if (shellShot.dataUrl) void applyData(shellShot.dataUrl);
+          }}
         />
         <CoverChoice
           icon={<Type className="mt-0.5 size-5 text-mint" strokeWidth={1.75} />}

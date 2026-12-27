@@ -5,6 +5,28 @@ const { spawn } = require("node:child_process");
 const IMAGE_EXT = new Set([".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"]);
 const VIDEO_EXT = new Set([".mp4", ".mov", ".webm", ".mkv", ".m4v"]);
 const PSD_EXT = new Set([".psd", ".psb"]);
+const SHELL_EXT = new Set([
+  ".psd", ".psb", ".mp4", ".mov", ".webm", ".mkv", ".m4v",
+  ".aep", ".aet", ".prproj", ".ai", ".pdf", ".tif", ".tiff", ".indd", ".indt",
+]);
+const SHELL_RANK = {
+  ".aep": 0,
+  ".aet": 1,
+  ".prproj": 2,
+  ".psd": 3,
+  ".psb": 3,
+  ".ai": 4,
+  ".pdf": 5,
+  ".tif": 6,
+  ".tiff": 6,
+  ".indd": 7,
+  ".indt": 7,
+  ".mp4": 8,
+  ".mov": 8,
+  ".webm": 8,
+  ".mkv": 8,
+  ".m4v": 8,
+};
 
 function run(cmd, args, timeout) {
   return new Promise((resolve) => {
@@ -37,6 +59,7 @@ async function collect(dir) {
   const images = [];
   const videos = [];
   const psds = [];
+  const shells = [];
   let seen = 0;
   async function walk(current, rel, depth) {
     if (depth > 8 || seen > 5000) return;
@@ -58,7 +81,8 @@ async function collect(dir) {
       if (!entry.isFile()) continue;
       seen += 1;
       const ext = path.extname(entry.name).toLowerCase();
-      if (!IMAGE_EXT.has(ext) && !VIDEO_EXT.has(ext) && !PSD_EXT.has(ext)) continue;
+      const wanted = IMAGE_EXT.has(ext) || VIDEO_EXT.has(ext) || PSD_EXT.has(ext) || SHELL_EXT.has(ext);
+      if (!wanted) continue;
       let stat;
       try {
         stat = await fs.stat(path.join(current, entry.name));
@@ -67,12 +91,13 @@ async function collect(dir) {
       }
       const item = { relative: nextRel, name: entry.name, size: stat.size, mtime: stat.mtimeMs, depth };
       if (IMAGE_EXT.has(ext) && stat.size > 0 && stat.size <= 12_000_000) images.push(item);
-      else if (VIDEO_EXT.has(ext) && stat.size > 0 && stat.size <= 2_000_000_000) videos.push(item);
-      else if (PSD_EXT.has(ext) && stat.size > 26 && stat.size <= 800_000_000) psds.push(item);
+      if (VIDEO_EXT.has(ext) && stat.size > 0 && stat.size <= 2_000_000_000) videos.push(item);
+      if (PSD_EXT.has(ext) && stat.size > 26 && stat.size <= 800_000_000) psds.push(item);
+      if (SHELL_EXT.has(ext) && stat.size > 0 && stat.size <= 2_000_000_000) shells.push(item);
     }
   }
   await walk(dir, "", 0);
-  return { images, videos, psds };
+  return { images, videos, psds, shells };
 }
 
 function rank(list) {
@@ -88,12 +113,199 @@ function pickFirst(list) {
   return rank(list)[0] || null;
 }
 
+function normalizeRel(value) {
+  return String(value || "").replace(/[\\/]+/g, "/").replace(/^\/+/, "").toLowerCase();
+}
+
+function pickShell(list, workingFile) {
+  const hint = normalizeRel(workingFile);
+  if (hint) {
+    const exact = list.find((item) => normalizeRel(item.relative) === hint);
+    if (exact) return exact;
+    const byName = list.filter((item) => normalizeRel(item.name) === hint || normalizeRel(item.name) === hint.split("/").pop());
+    if (byName.length === 1) return byName[0];
+  }
+  return [...list].sort((left, right) => {
+    const leftRank = SHELL_RANK[path.extname(left.name).toLowerCase()] ?? 50;
+    const rightRank = SHELL_RANK[path.extname(right.name).toLowerCase()] ?? 50;
+    return leftRank - rightRank || left.depth - right.depth || right.mtime - left.mtime;
+  })[0] || null;
+}
+
+function runCapture(cmd, args, timeout) {
+  return new Promise((resolve) => {
+    const child = spawn(cmd, args, { windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+    let settled = false;
+    let stderr = "";
+    const finish = (result) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(result);
+    };
+    const timer = setTimeout(() => {
+      child.kill();
+      finish({ code: -1, stderr });
+    }, timeout);
+    child.stderr.on("data", (chunk) => {
+      if (stderr.length < 4000) stderr += chunk.toString();
+    });
+    child.on("error", () => finish({ code: -1, stderr }));
+    child.on("close", (code) => finish({ code: code ?? -1, stderr }));
+  });
+}
+
+function tidyShellError(text) {
+  const line = String(text || "")
+    .split(/\r?\n/)
+    .map((item) => item.trim())
+    .filter((item) => item && !item.startsWith("#") && !item.startsWith("<") && !item.includes("FullyQualifiedErrorId"))
+    .pop();
+  if (!line || line.length > 160 || /no-thumb|tiny-thumb|no-jpeg/i.test(line)) {
+    return "Проводник не дал эскиз этого файла";
+  }
+  return line;
+}
+
+function jpegLargeEnough(data) {
+  if (!data || data.length < 1500 || data[0] !== 0xff || data[1] !== 0xd8) return false;
+  let offset = 2;
+  while (offset + 9 < data.length) {
+    if (data[offset] !== 0xff) {
+      offset += 1;
+      continue;
+    }
+    const marker = data[offset + 1];
+    if (marker === 0xc0 || marker === 0xc1 || marker === 0xc2) {
+      const height = data.readUInt16BE(offset + 5);
+      const width = data.readUInt16BE(offset + 7);
+      return width >= 48 && height >= 48;
+    }
+    if (marker === 0xd8 || marker === 0xd9 || marker === 0x01) {
+      offset += 2;
+      continue;
+    }
+    const size = data.readUInt16BE(offset + 2);
+    if (size < 2) break;
+    offset += 2 + size;
+  }
+  return data.length >= 8000;
+}
+
+const SHELL_SCRIPT = [
+  "param(",
+  "  [Parameter(Mandatory = $true)][string]$Source,",
+  "  [Parameter(Mandatory = $true)][string]$Dest",
+  ")",
+  "$ErrorActionPreference = 'Stop'",
+  "$dll = Join-Path $env:TEMP 'cm-shellthumb-1.dll'",
+  "if (-not (Test-Path -LiteralPath $dll)) {",
+  "  $code = @'",
+  "using System;",
+  "using System.Drawing;",
+  "using System.Drawing.Imaging;",
+  "using System.Runtime.InteropServices;",
+  "public static class CmShellThumb {",
+  "    [StructLayout(LayoutKind.Sequential)]",
+  "    struct SIZE { public int cx; public int cy; }",
+  "    [ComImport, Guid(\"bcc18b79-ba16-442f-80c4-8a59c30c463b\"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]",
+  "    interface IShellItemImageFactory {",
+  "        void GetImage([In, MarshalAs(UnmanagedType.Struct)] SIZE size, [In] int flags, out IntPtr phbm);",
+  "    }",
+  "    [DllImport(\"shell32.dll\", CharSet = CharSet.Unicode, PreserveSig = false)]",
+  "    static extern void SHCreateItemFromParsingName(string pszPath, IntPtr pbc, [MarshalAs(UnmanagedType.LPStruct)] Guid riid, [MarshalAs(UnmanagedType.Interface)] out IShellItemImageFactory ppv);",
+  "    [DllImport(\"gdi32.dll\")]",
+  "    static extern bool DeleteObject(IntPtr hObject);",
+  "    public static void Save(string path, string dest) {",
+  "        IShellItemImageFactory factory;",
+  "        SHCreateItemFromParsingName(path, IntPtr.Zero, typeof(IShellItemImageFactory).GUID, out factory);",
+  "        IntPtr hbmp;",
+  "        SIZE size = new SIZE();",
+  "        size.cx = 800;",
+  "        size.cy = 600;",
+  "        factory.GetImage(size, 0x1 | 0x8, out hbmp);",
+  "        if (hbmp == IntPtr.Zero) throw new InvalidOperationException(\"no-thumb\");",
+  "        try {",
+  "            using (Bitmap src = Bitmap.FromHbitmap(hbmp)) {",
+  "                if (src.Width < 48 || src.Height < 48) throw new InvalidOperationException(\"tiny-thumb\");",
+  "                using (Bitmap copy = new Bitmap(src.Width, src.Height, PixelFormat.Format24bppRgb)) {",
+  "                    using (Graphics g = Graphics.FromImage(copy)) {",
+  "                        g.DrawImage(src, 0, 0, src.Width, src.Height);",
+  "                    }",
+  "                    ImageCodecInfo jpeg = null;",
+  "                    foreach (ImageCodecInfo enc in ImageCodecInfo.GetImageEncoders()) {",
+  "                        if (enc.MimeType == \"image/jpeg\") { jpeg = enc; break; }",
+  "                    }",
+  "                    if (jpeg == null) throw new InvalidOperationException(\"no-jpeg\");",
+  "                    EncoderParameters ep = new EncoderParameters(1);",
+  "                    ep.Param[0] = new EncoderParameter(Encoder.Quality, 85L);",
+  "                    copy.Save(dest, jpeg, ep);",
+  "                }",
+  "            }",
+  "        } finally {",
+  "            DeleteObject(hbmp);",
+  "        }",
+  "    }",
+  "}",
+  "'@",
+  "  Add-Type -TypeDefinition $code -ReferencedAssemblies System.Drawing -OutputAssembly $dll -OutputType Library",
+  "}",
+  "if (-not ([System.Management.Automation.PSTypeName]'CmShellThumb').Type) { Add-Type -Path $dll }",
+  "[CmShellThumb]::Save($Source, $Dest)",
+  "",
+].join("\r\n");
+
+async function shellScriptPath() {
+  const os = require("node:os");
+  const file = path.join(os.tmpdir(), "cm-shellthumb-1.ps1");
+  try {
+    const current = await fs.readFile(file, "utf8");
+    if (current === SHELL_SCRIPT) return file;
+  } catch {
+    /* rewrite */
+  }
+  await fs.writeFile(file, SHELL_SCRIPT, "utf8");
+  return file;
+}
+
+async function shellThumb(file) {
+  if (process.platform !== "win32") return { ok: false, error: "Эскиз Windows доступен только на Windows" };
+  const os = require("node:os");
+  const out = path.join(os.tmpdir(), `cm-shell-${Date.now()}-${Math.random().toString(16).slice(2)}.jpg`);
+  const systemRoot = process.env.SystemRoot || "C:\\Windows";
+  const powershell = path.join(systemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+  try {
+    const script = await shellScriptPath();
+    const result = await runCapture(powershell, [
+      "-NoProfile",
+      "-NonInteractive",
+      "-STA",
+      "-ExecutionPolicy",
+      "Bypass",
+      "-File",
+      script,
+      "-Source",
+      file,
+      "-Dest",
+      out,
+    ], 25000);
+    if (result.code !== 0) return { ok: false, error: tidyShellError(result.stderr) };
+    const data = await fs.readFile(out);
+    if (!jpegLargeEnough(data)) return { ok: false, error: "Проводник не дал эскиз этого файла" };
+    return { ok: true, dataUrl: `data:image/jpeg;base64,${data.toString("base64")}` };
+  } catch {
+    return { ok: false, error: "Не удалось запросить эскиз Windows" };
+  } finally {
+    await fs.rm(out, { force: true }).catch(() => undefined);
+  }
+}
+
 function slim(item) {
   if (!item) return null;
   return { relative: item.relative, name: item.name };
 }
 
-async function coverSources(dir) {
+async function coverSources(dir, workingFile) {
   const found = await collect(dir);
   return {
     ok: true,
@@ -104,6 +316,8 @@ async function coverSources(dir) {
     psd: slim(pickFirst(found.psds)),
     psdCount: found.psds.length,
     ffmpeg: await ffmpegAvailable(),
+    shell: process.platform === "win32",
+    shellFile: slim(pickShell(found.shells, workingFile)),
   };
 }
 
@@ -191,8 +405,8 @@ function mimeOf(file) {
   return "image/jpeg";
 }
 
-async function autoCover(dir) {
-  const sources = await coverSources(dir);
+async function autoCover(dir, workingFile) {
+  const sources = await coverSources(dir, workingFile);
   if (sources.image) {
     try {
       const data = await fs.readFile(path.join(dir, sources.image.relative));
@@ -215,7 +429,11 @@ async function autoCover(dir) {
     const thumb = await psdPreview(path.join(dir, sources.psd.relative));
     if (thumb.ok && thumb.dataUrl) return { ok: true, kind: "psd", dataUrl: thumb.dataUrl };
   }
+  if (sources.shell && sources.shellFile) {
+    const shot = await shellThumb(path.join(dir, sources.shellFile.relative));
+    if (shot.ok && shot.dataUrl) return { ok: true, kind: "shell", dataUrl: shot.dataUrl };
+  }
   return { ok: true, kind: "none", dataUrl: "" };
 }
 
-module.exports = { coverSources, videoFrame, psdPreview, autoCover, extractPsdThumbnail };
+module.exports = { coverSources, videoFrame, psdPreview, shellThumb, autoCover, extractPsdThumbnail };

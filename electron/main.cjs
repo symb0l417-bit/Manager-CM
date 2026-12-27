@@ -559,7 +559,7 @@ ipcMain.handle("ps:export", async (_event, program) => {
 ipcMain.handle("fs:cover-sources", async (_event, input) => {
   try {
     const dir = safeJoin(String(input?.root || ""), String(input?.folder || ""));
-    return await cover.coverSources(dir);
+    return await cover.coverSources(dir, String(input?.workingFile || ""));
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : "Не удалось прочитать папку" };
   }
@@ -571,6 +571,7 @@ ipcMain.handle("fs:cover-grab", async (_event, input) => {
     const kind = String(input?.kind || "");
     if (kind === "video") return cover.videoFrame(file);
     if (kind === "psd") return cover.psdPreview(file);
+    if (kind === "shell") return cover.shellThumb(file);
     return { ok: false, error: "Неизвестный источник" };
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : "Не удалось сделать превью" };
@@ -580,7 +581,7 @@ ipcMain.handle("fs:cover-grab", async (_event, input) => {
 ipcMain.handle("fs:auto-cover", async (_event, input) => {
   try {
     const dir = safeJoin(String(input?.root || ""), String(input?.folder || ""));
-    return await cover.autoCover(dir);
+    return await cover.autoCover(dir, String(input?.workingFile || ""));
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : "Не удалось сделать превью" };
   }

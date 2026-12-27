@@ -29,15 +29,15 @@ type ElectronFs = {
     }>;
   }>;
   readImage?: (file: string) => Promise<{ ok: boolean; dataUrl?: string; error?: string }>;
-  coverSources?: (input: { root: string; folder: string }) => Promise<CoverSources>;
-  coverGrab?: (input: { root: string; folder: string; relative: string; kind: "video" | "psd" }) => Promise<{
+  coverSources?: (input: { root: string; folder: string; workingFile?: string }) => Promise<CoverSources>;
+  coverGrab?: (input: { root: string; folder: string; relative: string; kind: "video" | "psd" | "shell" }) => Promise<{
     ok: boolean;
     dataUrl?: string;
     error?: string;
   }>;
-  autoCover?: (input: { root: string; folder: string }) => Promise<{
+  autoCover?: (input: { root: string; folder: string; workingFile?: string }) => Promise<{
     ok: boolean;
-    kind?: "image" | "video" | "psd" | "none";
+    kind?: "image" | "video" | "psd" | "shell" | "none";
     dataUrl?: string;
     error?: string;
   }>;
@@ -121,26 +121,40 @@ export type CoverSources = {
   psd: { relative: string; name: string } | null;
   psdCount: number;
   ffmpeg: boolean;
+  shell: boolean;
+  shellFile: { relative: string; name: string } | null;
 };
 
-export async function coverSources(root: string, folder: string): Promise<CoverSources> {
+const emptySources = {
+  image: null,
+  imageCount: 0,
+  video: null,
+  videoCount: 0,
+  psd: null,
+  psdCount: 0,
+  ffmpeg: false,
+  shell: false,
+  shellFile: null,
+};
+
+export async function coverSources(root: string, folder: string, workingFile = ""): Promise<CoverSources> {
   const api = electron();
   if (!api?.coverSources) {
-    return { ok: false, error: "Источники обложки доступны в десктопной версии", image: null, imageCount: 0, video: null, videoCount: 0, psd: null, psdCount: 0, ffmpeg: false };
+    return { ok: false, error: "Источники обложки доступны в десктопной версии", ...emptySources };
   }
-  return api.coverSources({ root, folder });
+  return api.coverSources({ root, folder, workingFile });
 }
 
-export async function grabCover(root: string, folder: string, relative: string, kind: "video" | "psd") {
+export async function grabCover(root: string, folder: string, relative: string, kind: "video" | "psd" | "shell") {
   const api = electron();
   if (!api?.coverGrab) return { ok: false, error: "Превью доступно в десктопной версии" };
   return api.coverGrab({ root, folder, relative, kind });
 }
 
-export async function autoProjectCover(root: string, folder: string) {
+export async function autoProjectCover(root: string, folder: string, workingFile = "") {
   const api = electron();
   if (!api?.autoCover) return { ok: false as const, error: "Автообложка доступна в десктопной версии" };
-  return api.autoCover({ root, folder });
+  return api.autoCover({ root, folder, workingFile });
 }
 
 export function watchMoveProgress(callback: (data: { percent: number; label: string }) => void) {

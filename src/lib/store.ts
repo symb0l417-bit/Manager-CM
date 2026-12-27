@@ -991,7 +991,7 @@ export const useStudio = create<StudioState>()(
           for (const project of created) {
             const home = get().vaults.find((item) => item.id === project.vaultId);
             if (!home) continue;
-            const shot = await autoProjectCover(home.path, project.folderName);
+            const shot = await autoProjectCover(home.path, project.folderName, project.workingFile || "");
             if (shot.ok && shot.dataUrl) {
               get().setCover(project.id, shot.dataUrl, "auto", true);
               continue;
