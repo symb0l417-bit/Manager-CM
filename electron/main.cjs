@@ -561,7 +561,8 @@ ipcMain.handle("fs:read-image", async (_event, file) => {
     const data = await fs.readFile(target);
     if (data.length > 12_000_000) return { ok: false, error: "Файл больше 12 МБ" };
     const ext = path.extname(target).toLowerCase();
-    const mime = ext === ".png" ? "image/png" : ext === ".webp" ? "image/webp" : ext === ".gif" ? "image/gif" : "image/jpeg";
+    const mime =
+      ext === ".png" ? "image/png" : ext === ".webp" ? "image/webp" : ext === ".gif" ? "image/gif" : ext === ".bmp" ? "image/bmp" : "image/jpeg";
     return { ok: true, dataUrl: `data:${mime};base64,${data.toString("base64")}` };
   } catch {
     return { ok: false, error: "Не удалось прочитать изображение" };

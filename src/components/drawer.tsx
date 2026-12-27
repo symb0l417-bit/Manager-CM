@@ -293,6 +293,7 @@ function DrawerBody({ projectId }: { projectId: string }) {
           </section>
 
           <ProjectFiles vault={vault} project={project} />
+          <ProjectGallery vault={vault} project={project} />
         </div>
       </aside>
     </div>
@@ -415,6 +416,117 @@ function ProjectFiles({ vault, project }: { vault: Vault; project: Project }) {
           </div>
         </div>
       </div>
+    </section>
+  );
+}
+
+function collectImages(entries: DirEntry[]): DirEntry[] {
+  const found: DirEntry[] = [];
+  const walk = (list: DirEntry[]) => {
+    for (const entry of list) {
+      if (entry.kind === "dir") {
+        if (entry.children?.length) walk(entry.children);
+        continue;
+      }
+      const ext = entry.name.split(".").pop()?.toLowerCase() ?? "";
+      if (IMAGE_EXT.includes(ext)) found.push(entry);
+    }
+  };
+  walk(entries);
+  return found;
+}
+
+function ProjectGallery({ vault, project }: { vault: Vault; project: Project }) {
+  const pushToast = useStudio((state) => state.pushToast);
+  const [photos, setPhotos] = useState<{ relative: string; name: string; url?: string }[]>([]);
+  const [note, setNote] = useState("Ищем фото в папке…");
+  const [active, setActive] = useState<number | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    void listDir(vault.path, project.folderName).then(async (result) => {
+      if (!alive) return;
+      if (!result.ok) {
+        setNote(result.error ?? "Папка не найдена");
+        setPhotos([]);
+        return;
+      }
+      const found = collectImages(result.entries ?? []).filter((item) => !item.size || item.size <= 12_000_000);
+      setPhotos(found.map((item) => ({ relative: item.relative, name: item.name })));
+      setNote(found.length ? "" : "В папке проекта нет фото.");
+      for (let index = 0; index < found.length; index += 3) {
+        if (!alive) return;
+        const slice = found.slice(index, index + 3);
+        const loaded = await Promise.all(
+          slice.map(async (item) => {
+            const read = await readImageFile(filePath(vault, project, item.relative));
+            return { relative: item.relative, url: read.ok && read.dataUrl ? read.dataUrl : "" };
+          }),
+        );
+        if (!alive) return;
+        setPhotos((current) =>
+          current.map((photo) => {
+            const hit = loaded.find((item) => item.relative === photo.relative);
+            return hit?.url ? { ...photo, url: hit.url } : photo;
+          }),
+        );
+      }
+    });
+    return () => {
+      alive = false;
+    };
+  }, [project, vault]);
+
+  const open = active != null ? photos[active] : undefined;
+
+  return (
+    <section className="mt-6 border-t border-line pt-5">
+      <h3 className="font-semibold">Галерея</h3>
+      <p className="mt-1 text-xs text-muted">
+        {photos.length ? `${photos.length} фото во всей папке проекта` : note}
+      </p>
+      {photos.length > 0 && (
+        <div className="mt-3 grid max-h-80 grid-cols-3 gap-2 overflow-y-auto">
+          {photos.map((photo, index) => (
+            <button
+              key={photo.relative}
+              type="button"
+              title={photo.name}
+              className="aspect-square overflow-hidden rounded-xl bg-surface-2"
+              onClick={() => setActive(index)}
+            >
+              {photo.url ? (
+                <img src={photo.url} alt={photo.name} className="h-full w-full object-cover" />
+              ) : (
+                <span className="grid h-full place-items-center px-1 text-center text-[10px] text-muted">{photo.name}</span>
+              )}
+            </button>
+          ))}
+        </div>
+      )}
+      {open && (
+        <div className="mt-3">
+          {open.url ? (
+            <img src={open.url} alt={open.name} className="max-h-72 w-full rounded-2xl object-contain bg-surface-2" />
+          ) : (
+            <div className="grid h-40 place-items-center rounded-2xl bg-surface-2 text-sm text-muted">Не удалось показать файл</div>
+          )}
+          <div className="mt-2 flex items-center justify-between gap-2">
+            <p className="truncate text-sm">{open.name}</p>
+            <button
+              type="button"
+              className="shrink-0 text-sm font-semibold"
+              onClick={() => {
+                void openDefault(filePath(vault, project, open.relative)).then((result) => {
+                  pushToast(result.ok ? "Открыто программой Windows" : result.error ?? "Не удалось открыть");
+                });
+              }}
+            >
+              Открыть
+            </button>
+          </div>
+        </div>
+      )}
     </section>
   );
 }
