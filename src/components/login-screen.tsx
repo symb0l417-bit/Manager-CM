@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useStudio } from "@/lib/store";
-import { getServerUrl } from "@/lib/remote";
+import { getServerUrl, pingServer } from "@/lib/remote";
 import { Button, fieldClass, Mark } from "@/components/ui";
 
 export function LoginScreen() {
@@ -10,11 +10,35 @@ export function LoginScreen() {
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [online, setOnline] = useState<boolean | null>(null);
   const passwordRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (localStorage.getItem("cm-login")) passwordRef.current?.focus();
   }, []);
+
+  useEffect(() => {
+    let live = true;
+    const check = () => {
+      if (!api.trim()) {
+        if (live) setOnline(false);
+        return;
+      }
+      void pingServer(api, true)
+        .then(() => {
+          if (live) setOnline(true);
+        })
+        .catch(() => {
+          if (live) setOnline(false);
+        });
+    };
+    check();
+    const timer = window.setInterval(check, 8000);
+    return () => {
+      live = false;
+      window.clearInterval(timer);
+    };
+  }, [api]);
 
   async function submit() {
     if (!api.trim()) {
@@ -28,7 +52,11 @@ export function LoginScreen() {
   }
 
   return (
-    <main className="min-h-dvh bg-bg text-ink">
+    <main className="relative min-h-dvh bg-bg text-ink">
+      <div className="absolute top-4 right-4 z-10 flex items-center gap-2 rounded-full bg-surface px-3 py-1.5 text-sm">
+        <span className="size-2.5 rounded-full" style={{ background: online ? "#3c9a62" : "var(--danger)" }} />
+        {online === null ? "…" : online ? "Онлайн" : "Нет связи"}
+      </div>
       <div className="grid min-h-dvh lg:grid-cols-2">
         <section className="relative hidden lg:block">
           <img
@@ -63,7 +91,6 @@ export function LoginScreen() {
               <h1 className="text-2xl font-semibold">Менеджер ЦМ</h1>
             </div>
             <h2 className="mt-6 text-2xl font-semibold">Войти</h2>
-            <p className="mt-1 text-sm text-muted">Без сервера программа не открывается. Все проекты и хранилища берутся с него.</p>
             <label className="mt-5 block">
               <span className="mb-1.5 block text-sm font-medium">API</span>
               <input

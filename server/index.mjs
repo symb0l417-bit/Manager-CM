@@ -19,6 +19,7 @@ function seed() {
     vaults: [],
     types: [],
     projects: [],
+    messages: [],
     settings: {
       theme: "light",
       accent: "sky",
@@ -73,6 +74,7 @@ async function load() {
     if (!Array.isArray(db.vaults)) db.vaults = [];
     if (!Array.isArray(db.types)) db.types = [];
     if (!Array.isArray(db.people)) db.people = seed().people;
+    if (!Array.isArray(db.messages)) db.messages = [];
     if (upgradeDefaultAdmin()) dirty = true;
     if (dirty) await save();
   } catch (error) {
@@ -123,6 +125,7 @@ function publicState() {
     vaults: db.vaults,
     types: db.types,
     projects: db.projects,
+    messages: Array.isArray(db.messages) ? db.messages : [],
     settings: db.settings,
   };
 }
@@ -366,18 +369,30 @@ function applyOp(op, user) {
     db.settings = next;
     return { kind: "put", bucket: "settings", id: "settings", value: sharedSettings(db.settings) };
   }
-  const buckets = ["people", "vaults", "types", "projects"];
+  const buckets = ["people", "vaults", "types", "projects", "messages"];
   if (!op || !buckets.includes(op.bucket) || (op.kind !== "put" && op.kind !== "del")) return null;
   if (op.bucket === "types" && user.role !== "admin") return null;
   const id = String(op.id || "");
   if (!id) return null;
   if (!Array.isArray(db[op.bucket])) db[op.bucket] = [];
   if (op.kind === "del") {
+    if (op.bucket === "messages") {
+      const prev = db.messages.find((item) => item && item.id === id);
+      if (prev && prev.fromId !== user.id && user.role !== "admin") return null;
+    }
     db[op.bucket] = db[op.bucket].filter((item) => item && item.id !== id);
     return { kind: "del", bucket: op.bucket, id };
   }
   let value = op.value && typeof op.value === "object" ? { ...op.value, id } : { id };
   if (op.bucket === "projects") value = withoutEmbeddedCovers([value])[0];
+  if (op.bucket === "messages") {
+    value.fromId = user.id;
+    value.toId = String(value.toId || "");
+    value.text = String(value.text || "").slice(0, 2000);
+    value.projectId = value.projectId ? String(value.projectId) : null;
+    value.createdAt = String(value.createdAt || new Date().toISOString());
+    if (!value.toId || value.toId === user.id || (!value.text && !value.projectId)) return null;
+  }
   if (op.bucket === "people") {
     const prev = db.people.find((item) => item.id === id);
     value.password = value.password || prev?.password || "admin";

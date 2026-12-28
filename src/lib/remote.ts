@@ -10,6 +10,7 @@ export type RemoteState = {
   types: unknown[];
   projects: unknown[];
   settings: unknown;
+  messages?: unknown[];
 };
 
 export function getServerUrl() {
@@ -67,7 +68,7 @@ async function request(path: string, init: RequestInit = {}) {
   }
 }
 
-export async function pingServer(url: string) {
+export async function pingServer(url: string, quiet = false) {
   const base = url.trim().replace(/\/$/, "");
   if (!base) throw new Error("Впишите адрес сервера");
   const controller = new AbortController();
@@ -76,18 +77,18 @@ export async function pingServer(url: string) {
   try {
     const response = await fetch(`${base}/api/update`, { signal: controller.signal });
     if (response.ok || response.status === 401) {
-      connectionLog(`проверка ${base}: ответ ${response.status} (${Date.now() - started} мс)`);
+      if (!quiet) connectionLog(`проверка ${base}: ответ ${response.status} (${Date.now() - started} мс)`);
       return;
     }
-    connectionLog(`проверка ${base}: ответ ${response.status} (${Date.now() - started} мс)`);
+    if (!quiet) connectionLog(`проверка ${base}: ответ ${response.status} (${Date.now() - started} мс)`);
     throw new Error("Сервер ответил ошибкой");
   } catch (error) {
     if (error instanceof Error && error.name === "AbortError") {
-      connectionLog(`проверка ${base}: сервер не ответил за 5 с`);
+      if (!quiet) connectionLog(`проверка ${base}: сервер не ответил за 5 с`);
       throw new Error("Сервер не ответил");
     }
     if (error instanceof Error && /Сервер ответил/.test(error.message)) throw error;
-    connectionLog(`проверка ${base}: нет соединения — ${error instanceof Error ? error.message : "ошибка"}`);
+    if (!quiet) connectionLog(`проверка ${base}: нет соединения — ${error instanceof Error ? error.message : "ошибка"}`);
     throw new Error("Нет соединения");
   } finally {
     clearTimeout(timer);
@@ -107,7 +108,7 @@ export async function pullState() {
   return (await request("/api/state")) as RemoteState;
 }
 
-export type SyncBucket = "people" | "vaults" | "types" | "projects" | "settings";
+export type SyncBucket = "people" | "vaults" | "types" | "projects" | "messages" | "settings";
 
 export type SyncOp = {
   kind: "put" | "del";

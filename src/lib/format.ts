@@ -1,4 +1,4 @@
-import { format, isThisMonth, isThisWeek } from "date-fns";
+import { format } from "date-fns";
 import { ru } from "date-fns/locale/ru";
 import type {
   AppId,
@@ -353,7 +353,8 @@ export function filtersActive(filters: Filters) {
     filters.status !== "all" ||
     filters.assigneeId !== "all" ||
     filters.typeId !== "all" ||
-    filters.date !== "all" ||
+    filters.dateFrom !== "" ||
+    filters.dateTo !== "" ||
     filters.vaultId !== "all"
   );
 }
@@ -386,8 +387,14 @@ export function matchProject(
   if (filters.typeId !== "all" && project.typeId !== filters.typeId) return false;
 
   const updated = new Date(project.updatedAt);
-  if (filters.date === "week" && !isThisWeek(updated, { weekStartsOn: 1 })) return false;
-  if (filters.date === "month" && !isThisMonth(updated)) return false;
+  if (filters.dateFrom) {
+    const from = new Date(`${filters.dateFrom}T00:00:00`);
+    if (updated < from) return false;
+  }
+  if (filters.dateTo) {
+    const to = new Date(`${filters.dateTo}T23:59:59`);
+    if (updated > to) return false;
+  }
 
   const query = filters.query.trim();
   const hashed = query.startsWith("#");

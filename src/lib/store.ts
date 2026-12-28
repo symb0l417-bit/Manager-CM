@@ -25,6 +25,7 @@ import { copyVersion, materializeProject, moveFolder, openInApp, projectFiles, r
 import { fitCover } from "@/lib/media";
 import {
   defaultFilters,
+  type ChatMessage,
   type Filters,
   type Modal,
   type Person,
@@ -135,6 +136,7 @@ const deskStorage = {
 type Data = ReturnType<typeof createSeed>;
 
 export type StudioState = Data & {
+  messages: ChatMessage[];
   hydrated: boolean;
   sessionUserId: string | null;
   view: ViewId;
@@ -173,7 +175,7 @@ export type StudioState = Data & {
     typeId: string;
     vaultId: string;
     assigneeIds: string[];
-    canvas?: { width: number; height: number };
+    canvas?: { width: number; height: number; dpi?: number };
     versioning?: boolean;
   }) => void;
   updateProject: (
@@ -183,6 +185,8 @@ export type StudioState = Data & {
   patchProjects: (ids: string[], patch: Partial<Pick<Project, "status" | "assigneeIds">>) => void;
   setCover: (id: string, cover: string | null, source: Project["coverSource"], quiet?: boolean) => void;
   addComment: (id: string, text: string) => void;
+  deleteComment: (projectId: string, commentId: string) => void;
+  sendMessage: (toId: string, text: string, projectId?: string) => void;
   addVersion: (id: string, note: string) => void;
   archiveProjects: (ids: string[]) => void;
   deleteVersion: (projectId: string, versionId: string) => void;
@@ -239,6 +243,7 @@ export const useStudio = create<StudioState>()(
       vaults: [],
       types: [storageType("{date}_{name}")],
       projects: [],
+      messages: [],
       settings: blankSettings,
       deletedIds: { vaults: [], projects: [] },
       hydrated: false,
@@ -320,7 +325,7 @@ export const useStudio = create<StudioState>()(
       logout: () => {
         setToken("");
         revision = 0;
-        synced = { people: [], vaults: [], types: [], projects: [] };
+        synced = { people: [], vaults: [], types: [], projects: [], messages: [] };
         syncedSettings = "";
         syncedCatalog = "[]";
         set({
@@ -330,6 +335,7 @@ export const useStudio = create<StudioState>()(
           people: [],
           vaults: [],
           projects: [],
+          messages: [],
           types: [storageType(get().settings.folderPattern)],
           deletedIds: { vaults: [], projects: [] },
           detailId: null,
@@ -586,6 +592,38 @@ export const useStudio = create<StudioState>()(
             project.id === id ? { ...project, comments: [...(project.comments ?? []), comment], updatedAt: comment.createdAt } : project,
           ),
         }));
+      },
+
+      deleteComment: (projectId, commentId) => {
+        const user = actorOf(get());
+        if (!user) return;
+        set((state) => ({
+          projects: state.projects.map((project) =>
+            project.id === projectId
+              ? {
+                  ...project,
+                  comments: (project.comments ?? []).filter(
+                    (item) => item.id !== commentId || (user.role !== "admin" && item.userId !== user.id),
+                  ),
+                }
+              : project,
+          ),
+        }));
+      },
+
+      sendMessage: (toId, text, projectId) => {
+        const user = actorOf(get());
+        const body = text.trim();
+        if (!user || !toId || toId === user.id || (!body && !projectId)) return;
+        const message: ChatMessage = {
+          id: uid(),
+          fromId: user.id,
+          toId,
+          text: body,
+          projectId: projectId || null,
+          createdAt: new Date().toISOString(),
+        };
+        set((state) => ({ messages: [...state.messages, message] }));
       },
 
       addVersion: (id, note) => {
@@ -1266,11 +1304,12 @@ export const useStudio = create<StudioState>()(
 let applyingRemote = false;
 let revision = 0;
 let pushTimer: ReturnType<typeof setTimeout> | undefined;
-let synced: Record<"people" | "vaults" | "types" | "projects", Array<{ id: string }>> = {
+let synced: Record<"people" | "vaults" | "types" | "projects" | "messages", Array<{ id: string }>> = {
   people: [],
   vaults: [],
   types: [],
   projects: [],
+  messages: [],
 };
 
 let syncedSettings = "";
@@ -1354,6 +1393,7 @@ function collectOps(state: StudioState): SyncOp[] {
     ...diffBucket("vaults", state.vaults.filter((item) => !dead.has(`vaults:${item.id}`))),
     ...diffBucket("types", state.types),
     ...diffBucket("projects", state.projects.filter((item) => !dead.has(`projects:${item.id}`))),
+    ...diffBucket("messages", state.messages),
   ].filter((op) => !(op.kind === "put" && dead.has(`${op.bucket}:${op.id}`)));
   for (const id of state.deletedIds?.vaults ?? []) {
     if (!ops.some((op) => op.kind === "del" && op.bucket === "vaults" && op.id === id)) {
@@ -1430,6 +1470,7 @@ function applyServerSnapshot(remoteState: {
   types: unknown[];
   projects: unknown[];
   settings: unknown;
+  messages?: unknown[];
 }) {
   const local = useStudio.getState();
   const remotePeople = remoteState.people as StudioState["people"];
@@ -1447,12 +1488,14 @@ function applyServerSnapshot(remoteState: {
       return withoutWorkingFile(wired) ? { ...wired, typeId: STORAGE_TYPE_ID } : wired;
     })
     .filter((item) => !deadProjects.has(item.id) && !deadVaults.has(item.vaultId));
+  const messages = (Array.isArray(remoteState.messages) ? remoteState.messages : []) as ChatMessage[];
   applyingRemote = true;
   useStudio.setState({
     people,
     vaults,
     types,
     projects,
+    messages,
     settings: mergeSharedSettings(remoteState.settings, local.settings),
   });
   synced = {
@@ -1460,6 +1503,7 @@ function applyServerSnapshot(remoteState: {
     vaults: vaults.map((item) => wireItem("vaults", item)),
     types: remoteTypes.map((item) => wireItem("types", item)),
     projects: projects.map((item) => wireItem("projects", item)),
+    messages: messages.map((item) => wireItem("messages", item)),
   };
   const remoteSettings = (remoteState.settings && typeof remoteState.settings === "object"
     ? remoteState.settings
@@ -1544,6 +1588,7 @@ useStudio.subscribe((state, prev) => {
     state.vaults === prev.vaults &&
     state.types === prev.types &&
     state.projects === prev.projects &&
+    state.messages === prev.messages &&
     state.settings === prev.settings
   ) {
     return;

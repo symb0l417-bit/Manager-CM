@@ -34,6 +34,7 @@ function DrawerBody({ projectId }: { projectId: string }) {
   const archiveProjects = useStudio((state) => state.archiveProjects);
   const restoreProjects = useStudio((state) => state.restoreProjects);
   const addComment = useStudio((state) => state.addComment);
+  const deleteComment = useStudio((state) => state.deleteComment);
   const saveType = useStudio((state) => state.saveType);
   const pushToast = useStudio((state) => state.pushToast);
   const user = useSessionUser();
@@ -264,12 +265,20 @@ function DrawerBody({ projectId }: { projectId: string }) {
           <section className="mt-6">
             <h3 className="font-semibold">Комментарии</h3>
             <ul className="mt-2 grid gap-2">
-              {comments.length === 0 && <li className="text-sm text-muted">Комментариев пока нет. Их видит вся команда.</li>}
+              {comments.length === 0 && <li className="text-sm text-muted">Нет комментариев</li>}
               {comments.map((item) => {
                 const author = people.find((person) => person.id === item.userId);
+                const canDelete = user.role === "admin" || item.userId === user.id;
                 return (
                   <li key={item.id} className="rounded-2xl bg-surface-2 p-3">
-                    <p className="text-sm font-semibold">{author?.name ?? "Участник"}</p>
+                    <div className="flex items-start justify-between gap-2">
+                      <p className="text-sm font-semibold">{author?.name ?? "Участник"}</p>
+                      {canDelete && (
+                        <IconButton label="Удалить комментарий" className="size-8 text-danger" onClick={() => deleteComment(project.id, item.id)}>
+                          <Trash2 className="size-4" />
+                        </IconButton>
+                      )}
+                    </div>
                     <p className="mt-1 text-sm">{item.text}</p>
                     <p className="mt-1 text-xs text-muted">{formatDay(item.createdAt)}</p>
                   </li>
@@ -378,7 +387,6 @@ function ProjectFiles({ vault, project }: { vault: Vault; project: Project }) {
         {project.folderName}
         {pathParts.length ? `\\${pathParts.join("\\")}` : ""}
       </p>
-      <p className="mt-1 text-xs text-muted">Щелчок — предпросмотр, двойной щелчок — открыть.</p>
       {error && <p className="mt-2 text-sm text-muted">{error}</p>}
       {!error && entries.length === 0 && <p className="mt-2 text-sm text-muted">Папка пустая или ещё не создана.</p>}
       <div className="mt-3 overflow-hidden rounded-2xl border border-line">

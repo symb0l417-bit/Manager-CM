@@ -11,6 +11,7 @@ import { Topbar } from "@/components/topbar";
 import { HomeView } from "@/components/home-view";
 import { ProjectsView } from "@/components/projects-view";
 import { FilesView } from "@/components/files-view";
+import { ChatView } from "@/components/chat-view";
 import { StorageView } from "@/components/storage-view";
 import { SettingsView } from "@/components/settings-view";
 import { ProjectDrawer } from "@/components/drawer";
@@ -22,6 +23,7 @@ const TITLES = {
   projects: "Проекты",
   storage: "Хранилища",
   files: "Файлы",
+  chat: "Чат",
   settings: "Настройки",
 } as const;
 
@@ -147,9 +149,6 @@ export function Desk() {
       <main className="grid min-h-dvh place-items-center bg-bg px-6 text-center text-ink">
         <div>
           <h1 className="text-2xl font-semibold">{serverError || "Нет связи с сервером"}</h1>
-          <p className="mt-2 max-w-md text-sm text-muted">
-            Проверка адреса только стучится в сервер. Вход ещё и записывает данные. Если здесь «Ошибка сервера», замените server/index.mjs и перезапустите node, data.json не трогайте.
-          </p>
           <button type="button" className="mt-5 rounded-full bg-ink px-4 py-2 text-sm font-semibold text-bg" onClick={logout}>
             Выйти
           </button>
@@ -163,7 +162,10 @@ export function Desk() {
       <Sidebar />
       <div className="flex min-w-0 flex-1 flex-col">
         <Topbar />
-        <main key={view} className="anim-view min-h-0 flex-1 overflow-y-auto px-4 pb-24 md:px-6 md:pb-28">
+        <main
+          key={view}
+          className={`anim-view min-h-0 flex-1 px-4 md:px-6 ${view === "files" || view === "chat" ? "overflow-hidden pb-4" : "overflow-y-auto pb-24 md:pb-28"}`}
+        >
           {updateTo && (
             <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-3xl bg-ink px-4 py-3 text-bg">
               <p className="text-sm">Доступна версия {updateTo}. Сейчас установлена {localVersion}.</p>
@@ -183,6 +185,7 @@ export function Desk() {
           {view === "home" && <HomeView />}
           {view === "projects" && <ProjectsView />}
           {view === "files" && <FilesView />}
+          {view === "chat" && <ChatView />}
           {view === "storage" && <StorageView />}
           {view === "settings" && <SettingsView />}
         </main>

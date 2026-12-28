@@ -130,7 +130,7 @@ export function FilesView() {
   const selectedGlyph = selected ? fileGlyph(selected.name, settings.fileIcons, settings.icons ?? []) : undefined;
 
   return (
-    <div className="grid h-[calc(100dvh-7rem)] gap-4 pt-4 lg:grid-cols-[18rem_minmax(0,1fr)]">
+    <div className="grid h-full min-h-0 gap-4 overflow-hidden pt-4 lg:grid-cols-[18rem_minmax(0,1fr)]">
       <aside className="flex min-h-0 flex-col rounded-3xl border border-line bg-surface p-3">
         <div className="mb-2 flex gap-1 overflow-x-auto">
           <button type="button" onClick={() => setVaultId("all")} className={cn("shrink-0 rounded-full px-3 py-1 text-xs", vaultId === "all" ? "bg-ink text-bg" : "bg-surface-2")}>Все</button>
@@ -278,7 +278,6 @@ export function FilesView() {
             }}
           />
             <h2 className="text-sm font-semibold">Предпросмотр</h2>
-            {!selected && <p className="mt-3 text-sm text-muted">Выберите файл, как в проводнике. Тяните левый край, чтобы изменить ширину.</p>}
             {selected && preview && <img src={preview} alt="" className="mt-3 max-h-[70vh] w-full rounded-2xl object-contain" />}
             {selected && !preview && (
               <div className="mt-3 grid aspect-video place-items-center rounded-2xl bg-surface-2">

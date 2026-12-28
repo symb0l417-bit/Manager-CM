@@ -104,7 +104,7 @@ function CreateForm({ vaultId }: { vaultId?: string }) {
   );
 
   return (
-    <ModalFrame title="Новый проект" subtitle="Папка и файл создаются сразу." onClose={() => setModal(null)}>
+    <ModalFrame title="Новый проект" onClose={() => setModal(null)}>
       <form
         className="grid gap-5"
         onSubmit={(event) => {
@@ -115,7 +115,7 @@ function CreateForm({ vaultId }: { vaultId?: string }) {
             typeId: type.id,
             vaultId: vault,
             assigneeIds: assignees,
-            canvas: photoshop && preset ? { width: preset.width, height: preset.height } : undefined,
+            canvas: photoshop && preset ? { width: preset.width, height: preset.height, dpi: preset.dpi ?? 72 } : undefined,
             versioning,
           });
         }}
@@ -213,7 +213,6 @@ function CreateForm({ vaultId }: { vaultId?: string }) {
         <div className="flex items-center justify-between rounded-2xl bg-surface-2 px-3 py-2">
           <div>
             <p className="text-sm font-medium">Сохранять версии</p>
-            <p className="text-xs text-muted">Новая версия копирует исходный файл в подпапку.</p>
           </div>
           <Toggle on={versioning} label="Сохранять версии" onClick={() => setVersioning((value) => !value)} />
         </div>
@@ -461,7 +460,6 @@ function PreviewForm({ projectId }: { projectId: string }) {
             <Crop className="mt-0.5 size-5 text-lilac" strokeWidth={1.75} />
             <div>
               <h3 className="font-semibold">Снимок области</h3>
-              <p className="mt-1 text-sm text-muted">Выделите фрагмент кадра и сохраните его как превью.</p>
             </div>
           </div>
           <Button className="mt-3" variant="soft" disabled={busy} onClick={() => setModal({ kind: "capture", projectId })}>
@@ -473,7 +471,6 @@ function PreviewForm({ projectId }: { projectId: string }) {
             <Upload className="mt-0.5 size-5 text-peach" strokeWidth={1.75} />
             <div>
               <h3 className="font-semibold">Загрузить изображение</h3>
-              <p className="mt-1 text-sm text-muted">Или перетащите файл на карточку проекта.</p>
             </div>
           </div>
           <input
@@ -559,7 +556,7 @@ function CropForm({ projectId, src }: { projectId: string; src: string }) {
   }
 
   return (
-    <ModalFrame title="Кадрировать обложку" subtitle="Выделите область. Она сожмётся до 400×300." onClose={() => setModal(null)}>
+    <ModalFrame title="Кадрировать обложку" onClose={() => setModal(null)}>
       <div className="relative">
         <canvas
           ref={canvasRef}
@@ -796,7 +793,7 @@ function LaunchedForm({ projectId, path }: { projectId: string; path?: string })
   if (!project || !type || !vault) return null;
   const target = path ?? filePath(vault, project, project.files[0] ?? "");
   return (
-    <ModalFrame title={settingsLabel(type.appId)} subtitle="Файл шаблона уже на столе." onClose={() => setModal(null)}>
+    <ModalFrame title={settingsLabel(type.appId)} onClose={() => setModal(null)}>
       <div className={`grid size-12 place-items-center rounded-2xl ${toneBg[type.tone]}`}>
         <AppGlyph id={type.appId} className="size-6" />
       </div>

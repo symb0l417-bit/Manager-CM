@@ -8,7 +8,7 @@ export type MaterializeResult = {
 };
 
 type ElectronFs = {
-  writeTree?: (input: { root: string; folder: string; files: TreeFile[]; canvas?: { width: number; height: number } }) => Promise<string>;
+  writeTree?: (input: { root: string; folder: string; files: TreeFile[]; canvas?: { width: number; height: number; dpi?: number } }) => Promise<string>;
   copyVersion?: (input: {
     root: string;
     folder: string;
@@ -237,7 +237,7 @@ export async function materializeProject(input: {
   root: string;
   folder: string;
   files: TreeFile[];
-  canvas?: { width: number; height: number };
+  canvas?: { width: number; height: number; dpi?: number };
 }): Promise<MaterializeResult> {
   const api = electron();
   if (api?.writeTree) {

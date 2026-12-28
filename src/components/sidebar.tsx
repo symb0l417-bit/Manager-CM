@@ -5,6 +5,7 @@ import {
   HardDrive,
   House,
   LogOut,
+  MessageCircle,
   Settings,
   type LucideIcon,
 } from "lucide-react";
@@ -18,6 +19,7 @@ const NAV: { id: ViewId; label: string; icon: LucideIcon }[] = [
   { id: "home", label: "Главная", icon: House },
   { id: "projects", label: "Проекты", icon: FolderKanban },
   { id: "files", label: "Файлы", icon: FolderTree },
+  { id: "chat", label: "Чат", icon: MessageCircle },
   { id: "storage", label: "Хранилища", icon: HardDrive },
   { id: "settings", label: "Настройки", icon: Settings },
 ];

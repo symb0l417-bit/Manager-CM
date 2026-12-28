@@ -18,7 +18,6 @@ export function TemplatesView({ embedded = false }: { embedded?: boolean }) {
       <div className="mb-4 flex items-center justify-between gap-3">
         <div>
           <h2 className={embedded ? "font-semibold" : "text-2xl font-semibold"}>Типы проектов</h2>
-          <p className="text-sm text-muted">Тип знает программу, файл и имя папки.</p>
         </div>
         {admin && <Button onClick={() => setModal({ kind: "type" })}>Новый тип</Button>}
       </div>

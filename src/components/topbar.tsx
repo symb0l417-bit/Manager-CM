@@ -3,6 +3,7 @@ import { canSeeVault, filtersActive, statusLabel } from "@/lib/format";
 import { useSessionUser, useStudio, useVisibleProjects } from "@/lib/store";
 import type { Status } from "@/lib/types";
 import { Button, selectClass } from "@/components/ui";
+import { DateRangeFilter } from "@/components/date-filter";
 
 const STATUSES: Array<Status | "all" | "archived"> = [
   "all",
@@ -90,16 +91,7 @@ export function Topbar() {
               </option>
             ))}
           </select>
-          <select
-            aria-label="Дата"
-            className={selectClass}
-            value={filters.date}
-            onChange={(event) => setFilter("date", event.target.value as "all" | "week" | "month")}
-          >
-            <option value="all">Все даты</option>
-            <option value="week">За неделю</option>
-            <option value="month">За месяц</option>
-          </select>
+          <DateRangeFilter />
           <select
             aria-label="Исполнитель"
             className={selectClass}

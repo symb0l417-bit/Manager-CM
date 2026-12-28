@@ -4,7 +4,7 @@ export type StorageKind = "personal" | "shared" | "archive";
 export type Status = "draft" | "progress" | "review" | "done";
 export type AppId = "photoshop" | "premiere" | "aftereffects" | "blender" | "vscode" | (string & {});
 export type CoverSource = "auto" | "capture" | "upload";
-export type ViewId = "home" | "projects" | "storage" | "files" | "settings";
+export type ViewId = "home" | "projects" | "storage" | "files" | "settings" | "chat";
 
 export type Person = {
   id: string;
@@ -79,6 +79,7 @@ export type CanvasPreset = {
   name: string;
   width: number;
   height: number;
+  dpi?: number;
 };
 
 export type ExtraProgram = {
@@ -116,12 +117,22 @@ export type Settings = {
   tagCatalog?: string[];
 };
 
+export type ChatMessage = {
+  id: string;
+  fromId: string;
+  toId: string;
+  text: string;
+  projectId?: string | null;
+  createdAt: string;
+};
+
 export type Filters = {
   query: string;
   status: Status | "all" | "archived";
   assigneeId: string | "all";
   typeId: string | "all";
-  date: "all" | "week" | "month";
+  dateFrom: string;
+  dateTo: string;
   sort: "updated" | "updatedAsc" | "created" | "name";
   vaultId: string | "all";
 };
@@ -177,7 +188,8 @@ export const defaultFilters: Filters = {
   status: "progress",
   assigneeId: "all",
   typeId: "all",
-  date: "all",
+  dateFrom: "",
+  dateTo: "",
   sort: "updated",
   vaultId: "all",
 };

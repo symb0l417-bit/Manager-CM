@@ -26,7 +26,7 @@ declare global {
         root: string;
         folder: string;
         files: { relative: string; content: string }[];
-        canvas?: { width: number; height: number };
+        canvas?: { width: number; height: number; dpi?: number };
       }) => Promise<string>;
       moveFolder: (input: { root: string; folder: string; archive: string }) => Promise<{ ok: boolean; error?: string }>;
       copyVersion: (input: {

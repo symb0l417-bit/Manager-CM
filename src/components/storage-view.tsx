@@ -20,7 +20,6 @@ export function StorageView() {
       <div className="mb-4 flex items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-semibold">Хранилища</h1>
-          <p className="text-sm text-muted">Корни папок. Путь не может выйти выше корня.</p>
         </div>
         {admin && <Button onClick={() => setModal({ kind: "vault" })}>Подключить</Button>}
       </div>

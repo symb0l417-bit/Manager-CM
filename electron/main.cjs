@@ -131,9 +131,23 @@ ipcMain.handle("fs:check-directory", async (_event, input) => {
   }
 });
 
-function blankPsd(width = 1080, height = 1080) {
+function blankPsd(width = 1080, height = 1080, dpi = 72) {
   const w = Math.max(1, Math.min(8000, Number(width) || 1080));
   const h = Math.max(1, Math.min(8000, Number(height) || 1080));
+  const density = Math.max(1, Math.min(2400, Number(dpi) || 72));
+  const fixed = Math.round(density * 65536);
+  const resolution = Buffer.alloc(16);
+  resolution.writeUInt32BE(fixed, 0);
+  resolution.writeUInt16BE(1, 4);
+  resolution.writeUInt16BE(1, 6);
+  resolution.writeUInt32BE(fixed, 8);
+  resolution.writeUInt16BE(1, 12);
+  resolution.writeUInt16BE(1, 14);
+  const resource = Buffer.alloc(28);
+  resource.write("8BIM", 0, "ascii");
+  resource.writeUInt16BE(1005, 4);
+  resource.writeUInt32BE(16, 8);
+  resolution.copy(resource, 12);
   const header = Buffer.alloc(26);
   header.write("8BPS", 0, "ascii");
   header.writeUInt16BE(1, 4);
@@ -142,15 +156,18 @@ function blankPsd(width = 1080, height = 1080) {
   header.writeUInt32BE(w, 18);
   header.writeUInt16BE(8, 22);
   header.writeUInt16BE(3, 24);
-  const lengths = Buffer.alloc(12);
+  const colorLength = Buffer.alloc(4);
+  const resourceLength = Buffer.alloc(4);
+  resourceLength.writeUInt32BE(resource.length, 0);
+  const layerLength = Buffer.alloc(4);
   const compression = Buffer.alloc(2);
   const pixels = Buffer.alloc(w * h * 3, 255);
-  return Buffer.concat([header, lengths, compression, pixels]);
+  return Buffer.concat([header, colorLength, resourceLength, resource, layerLength, compression, pixels]);
 }
 
 async function writeProjectFile(target, content, canvas) {
   if (target.toLowerCase().endsWith(".psd")) {
-    await fs.writeFile(target, blankPsd(canvas?.width, canvas?.height));
+    await fs.writeFile(target, blankPsd(canvas?.width, canvas?.height, canvas?.dpi));
     return;
   }
   await fs.writeFile(target, String(content ?? ""), "utf8");

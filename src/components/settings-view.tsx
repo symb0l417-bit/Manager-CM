@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { ACCENTS, APP_META, COVER_SOURCES, applyPattern, cleanTag, collectTags, coverRulesOf, NAME_TOKENS, namingVars } from "@/lib/format";
 import { appVersion, pickProgram, pickRoot } from "@/lib/fs";
 import { FILE_ICONS, TYPE_ICONS, defaultFileIcons, safeSvg } from "@/lib/library";
-import { getServerUrl, pingServer, uploadUpdate } from "@/lib/remote";
+import { getServerUrl, fetchUpdateInfo, pingServer, uploadUpdate } from "@/lib/remote";
 import { useSessionUser, useStudio } from "@/lib/store";
 import type { CoverRule, CoverSourceId, ExtraProgram } from "@/lib/types";
 import { APP_VERSION } from "@/lib/version";
@@ -17,13 +17,11 @@ const SECTIONS = [
   { id: "programs", label: "Программы" },
   { id: "covers", label: "Обложка" },
   { id: "tags", label: "Теги" },
-  { id: "icons", label: "Иконки" },
   { id: "templates", label: "Типы проектов" },
   { id: "team", label: "Команда" },
   { id: "canvas", label: "Холст Photoshop" },
   { id: "server", label: "Сервер" },
   { id: "updates", label: "Обновление" },
-  { id: "demo", label: "Демо" },
 ] as const;
 
 export function SettingsView() {
@@ -42,6 +40,7 @@ export function SettingsView() {
   const [busy, setBusy] = useState(false);
   const [checking, setChecking] = useState(false);
   const [installed, setInstalled] = useState(APP_VERSION);
+  const [remoteUpdate, setRemoteUpdate] = useState<{ version: string; size: number } | null>(null);
   const user = useSessionUser();
   const [section, setSection] = useState<(typeof SECTIONS)[number]["id"]>("theme");
   useEffect(() => {
@@ -49,6 +48,12 @@ export function SettingsView() {
       if (value) setInstalled(value);
     });
   }, []);
+  useEffect(() => {
+    if (section !== "updates") return;
+    void fetchUpdateInfo()
+      .then((info) => setRemoteUpdate(info))
+      .catch(() => setRemoteUpdate(null));
+  }, [section]);
   if (!user) return null;
   const admin = user.role === "admin";
   const sample = applyPattern(
@@ -90,7 +95,6 @@ export function SettingsView() {
             </div>
             <div>
               <h3 className="text-sm font-medium">Акцентный цвет</h3>
-              <p className="mt-1 text-sm text-muted">От него зависят все цветные элементы.</p>
               <div className="mt-3 flex flex-wrap gap-2">
                 {ACCENTS.map((item) => (
                   <button
@@ -115,6 +119,7 @@ export function SettingsView() {
                 </label>
               </div>
             </div>
+            <IconSettings admin={admin} iconExt={iconExt} setIconExt={setIconExt} />
           </div>
         )}
 
@@ -126,7 +131,6 @@ export function SettingsView() {
         {section === "folders" && (
           <div>
             <h2 className="font-semibold">Имя папки по умолчанию</h2>
-            <p className="mt-1 text-sm text-muted">Новые типы берут этот шаблон, пока его не заменят.</p>
             <input
               className={`${fieldClass} mt-3`}
               value={settings.folderPattern}
@@ -150,7 +154,6 @@ export function SettingsView() {
             <p className="path mt-3 text-muted">{sample}</p>
             <div className="mt-6">
               <h3 className="font-semibold">Папка архива</h3>
-              <p className="mt-1 text-sm text-muted">Кнопка «В архив» переносит папку проекта сюда.</p>
               <div className="mt-3 flex gap-2">
                 <input
                   className={fieldClass}
@@ -237,7 +240,6 @@ export function SettingsView() {
             </div>
             <div className="mt-6 border-t border-line pt-5">
               <h3 className="font-semibold">Свои программы</h3>
-              <p className="mt-1 text-sm text-muted">Имя, расширение и способ снять кадр. Путь к exe хранится только на этом компьютере.</p>
               <div className="mt-3 grid gap-3">
                 {(settings.extraPrograms ?? []).map((program) => (
                   <div key={program.id} className="rounded-2xl bg-surface-2 p-3">
@@ -329,17 +331,12 @@ export function SettingsView() {
           </div>
         )}
 
-        {section === "icons" && (
-          <IconSettings admin={admin} iconExt={iconExt} setIconExt={setIconExt} />
-        )}
-
         {section === "canvas" && (
           <div>
             <h2 className="font-semibold">Шаблоны холста Photoshop</h2>
-            <p className="mt-1 text-sm text-muted">Размер нового PSD. Выбранный шаблон стоит по умолчанию.</p>
             <div className="mt-4 grid gap-3">
               {(settings.canvasPresets ?? []).map((preset) => (
-                <div key={preset.id} className="grid grid-cols-[auto_1fr_5.5rem_5.5rem_auto] items-center gap-2">
+                <div key={preset.id} className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
                     className={`h-11 rounded-full px-3 text-sm ${
@@ -350,7 +347,7 @@ export function SettingsView() {
                     Основной
                   </button>
                   <input
-                    className={fieldClass}
+                    className={`${fieldClass} min-w-32 flex-1`}
                     value={preset.name}
                     disabled={!admin}
                     onChange={(event) =>
@@ -362,7 +359,8 @@ export function SettingsView() {
                     }
                   />
                   <input
-                    className={fieldClass}
+                    aria-label="Ширина"
+                    className={`${fieldClass} w-24`}
                     type="number"
                     min={1}
                     value={preset.width}
@@ -376,7 +374,8 @@ export function SettingsView() {
                     }
                   />
                   <input
-                    className={fieldClass}
+                    aria-label="Высота"
+                    className={`${fieldClass} w-24`}
                     type="number"
                     min={1}
                     value={preset.height}
@@ -389,6 +388,22 @@ export function SettingsView() {
                       })
                     }
                   />
+                  <input
+                    aria-label="Пикселей на дюйм"
+                    className={`${fieldClass} w-24`}
+                    type="number"
+                    min={1}
+                    value={preset.dpi ?? 72}
+                    disabled={!admin}
+                    onChange={(event) =>
+                      updateSettings({
+                        canvasPresets: settings.canvasPresets.map((item) =>
+                          item.id === preset.id ? { ...item, dpi: Number(event.target.value) || 72 } : item,
+                        ),
+                      })
+                    }
+                  />
+                  <span className="text-xs text-muted">пикс/дюйм</span>
                   {admin && (
                     <Button
                       variant="danger"
@@ -414,7 +429,7 @@ export function SettingsView() {
                     updateSettings({
                       canvasPresets: [
                         ...(settings.canvasPresets ?? []),
-                        { id: `c-${Date.now()}`, name: "Свой", width: 1920, height: 1080 },
+                        { id: `c-${Date.now()}`, name: "Свой", width: 1920, height: 1080, dpi: 72 },
                       ],
                     })
                   }
@@ -429,7 +444,6 @@ export function SettingsView() {
         {section === "server" && (
           <div>
             <h2 className="font-semibold">Сервер команды</h2>
-            <p className="mt-1 text-sm text-muted">Адрес API. Файлы проектов остаются в сетевых папках.</p>
             <div className="mt-3 flex gap-2">
               <input
                 className={fieldClass}
@@ -457,14 +471,19 @@ export function SettingsView() {
                 {checking ? "Проверяю…" : "Проверить соединение"}
               </Button>
             </div>
-            <p className="mt-3 text-sm text-muted">Адрес обязателен. После смены выйдите и войдите снова: список проектов придёт с сервера.</p>
           </div>
         )}
 
         {section === "updates" && (
           <div>
             <h2 className="font-semibold">Обновление</h2>
-            <p className="mt-1 text-sm text-muted">Установлена версия {installed}. Администратор кладёт новый exe на сервер, у остальных появляется кнопка установки.</p>
+            <p className="mt-3 text-sm">Установлена {installed}</p>
+            {remoteUpdate?.version ? (
+              <p className="mt-1 text-sm font-semibold">
+                На сервере {remoteUpdate.version}
+                {remoteUpdate.size ? `, ${Math.max(1, Math.round(remoteUpdate.size / 1024 / 1024))} МБ` : ""}
+              </p>
+            ) : null}
             {admin ? (
               <form
                 className="mt-4 grid gap-3"
@@ -475,6 +494,7 @@ export function SettingsView() {
                   void uploadUpdate(packageFile, release.trim())
                     .then(() => {
                       setPackageFile(null);
+                      setRemoteUpdate((current) => ({ version: release.trim(), size: packageFile.size || current?.size || 0 }));
                       useStudio.getState().pushToast(`Версия ${release.trim()} загружена`);
                     })
                     .catch((error: unknown) => {
@@ -494,16 +514,7 @@ export function SettingsView() {
                   {busy ? "Загружаю…" : "Загрузить на сервер"}
                 </Button>
               </form>
-            ) : (
-              <p className="mt-3 text-sm text-muted">Загрузить новую версию может только администратор.</p>
-            )}
-          </div>
-        )}
-
-        {section === "demo" && (
-          <div>
-            <h2 className="font-semibold">Демо-стол</h2>
-            <p className="mt-1 text-sm text-muted">Локальный демо-стол отключён. Проекты, люди и хранилища живут только на сервере.</p>
+            ) : null}
           </div>
         )}
       </div>
@@ -530,21 +541,14 @@ function IconSettings({
   ];
   const assigned = { ...defaultFileIcons(), ...(settings.fileIcons ?? {}) };
   const extensions = Array.from(new Set([...FILE_ICONS.map((item) => item.ext), ...Object.keys(assigned)]));
+  const [pickExt, setPickExt] = useState<string | null>(null);
 
   return (
-    <div className="grid gap-6">
-      <div>
-        <h2 className="font-semibold">Библиотека иконок</h2>
-        <p className="mt-1 text-sm text-muted">15 знаков для типов и 10 для файлов. Свой SVG попадает в ту же библиотеку.</p>
-        <div className="mt-3 flex flex-wrap gap-2">
-          {library.map((icon) => (
-            <span key={icon.id} title={icon.name} className="grid size-10 place-items-center rounded-xl bg-surface-2">
-              <SvgMark svg={icon.svg} className="size-5" />
-            </span>
-          ))}
-        </div>
+    <div className="grid gap-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="font-semibold">Иконки</h2>
         {admin && (
-          <label className="mt-3 inline-flex cursor-pointer items-center gap-2 text-sm font-semibold">
+          <label className="cursor-pointer text-sm font-semibold">
             Загрузить SVG
             <input
               type="file"
@@ -568,69 +572,90 @@ function IconSettings({
             />
           </label>
         )}
-        {admin && custom.length > 0 && (
-          <div className="mt-3 flex flex-wrap gap-2">
-            {custom.map((icon) => (
-              <button
-                key={icon.id}
-                type="button"
-                className="rounded-full bg-surface-2 px-3 py-1 text-sm"
-                onClick={() => updateSettings({ icons: custom.filter((item) => item.id !== icon.id) })}
-              >
-                Удалить {icon.name}
-              </button>
-            ))}
-          </div>
-        )}
       </div>
-      <div>
-        <h3 className="font-semibold">Иконки файлов</h3>
-        <div className="mt-3 grid gap-2">
-          {extensions.map((ext) => (
-            <div key={ext} className="flex flex-wrap items-center gap-2 text-sm">
-              <span className="w-16 shrink-0 font-medium">.{ext}</span>
-              <div className="flex flex-wrap gap-1">
-                <button
-                  type="button"
-                  title="Без иконки"
-                  disabled={!admin}
-                  onClick={() => updateSettings({ fileIcons: { ...assigned, [ext]: "" } })}
-                  className={`grid size-9 place-items-center rounded-lg text-xs ${!(assigned[ext]) ? "bg-ink text-bg" : "bg-surface-2"}`}
-                >
-                  —
-                </button>
-                {library.map((icon) => (
-                  <button
-                    key={icon.id}
-                    type="button"
-                    title={icon.name}
-                    disabled={!admin}
-                    onClick={() => updateSettings({ fileIcons: { ...assigned, [ext]: icon.id } })}
-                    className={`grid size-9 place-items-center rounded-lg ${assigned[ext] === icon.id ? "bg-ink text-bg" : "bg-surface-2"}`}
-                  >
-                    <SvgMark svg={icon.svg} className="size-4" />
-                  </button>
-                ))}
-              </div>
-            </div>
+      {admin && custom.length > 0 && (
+        <div className="flex flex-wrap gap-2">
+          {custom.map((icon) => (
+            <button
+              key={icon.id}
+              type="button"
+              className="rounded-full bg-surface-2 px-3 py-1 text-sm"
+              onClick={() => updateSettings({ icons: custom.filter((item) => item.id !== icon.id) })}
+            >
+              Удалить {icon.name}
+            </button>
           ))}
         </div>
-        {admin && (
-          <form
-            className="mt-3 flex gap-2"
-            onSubmit={(event) => {
-              event.preventDefault();
-              const ext = iconExt.trim().replace(/^\./, "").toLowerCase();
-              if (!ext) return;
-              updateSettings({ fileIcons: { ...assigned, [ext]: assigned[ext] ?? "" } });
-              setIconExt("");
-            }}
-          >
-            <input className={fieldClass} value={iconExt} placeholder="новое расширение" onChange={(event) => setIconExt(event.target.value)} />
-            <Button type="submit" variant="soft" className="shrink-0">Добавить</Button>
-          </form>
-        )}
+      )}
+      <div className="grid gap-2">
+        {extensions.map((ext) => {
+          const icon = library.find((item) => item.id === assigned[ext]);
+          return (
+            <div key={ext} className="flex items-center gap-3 text-sm">
+              <span className="w-16 shrink-0 font-medium">.{ext}</span>
+              <span className="grid size-9 place-items-center rounded-lg bg-surface-2">
+                {icon ? <SvgMark svg={icon.svg} className="size-4" /> : "—"}
+              </span>
+              {admin && (
+                <Button type="button" variant="soft" size="sm" onClick={() => setPickExt(ext)}>
+                  Назначить
+                </Button>
+              )}
+            </div>
+          );
+        })}
       </div>
+      {admin && (
+        <form
+          className="flex gap-2"
+          onSubmit={(event) => {
+            event.preventDefault();
+            const ext = iconExt.trim().replace(/^\./, "").toLowerCase();
+            if (!ext) return;
+            updateSettings({ fileIcons: { ...assigned, [ext]: assigned[ext] ?? "" } });
+            setIconExt("");
+          }}
+        >
+          <input className={fieldClass} value={iconExt} placeholder="новое расширение" onChange={(event) => setIconExt(event.target.value)} />
+          <Button type="submit" variant="soft" className="shrink-0">Добавить</Button>
+        </form>
+      )}
+      {pickExt && (
+        <div className="fixed inset-0 z-50 grid place-items-center bg-ink/40 p-4" onClick={() => setPickExt(null)}>
+          <div className="max-h-[80vh] w-full max-w-3xl overflow-y-auto rounded-3xl bg-surface p-4" onClick={(event) => event.stopPropagation()}>
+            <div className="mb-3 flex items-center justify-between gap-3">
+              <h3 className="font-semibold">.{pickExt}</h3>
+              <button type="button" className="text-sm text-muted" onClick={() => setPickExt(null)}>Закрыть</button>
+            </div>
+            <div className="grid grid-cols-8 gap-2">
+              <button
+                type="button"
+                className={`grid aspect-square place-items-center rounded-xl text-sm ${!assigned[pickExt] ? "bg-ink text-bg" : "bg-surface-2"}`}
+                onClick={() => {
+                  updateSettings({ fileIcons: { ...assigned, [pickExt]: "" } });
+                  setPickExt(null);
+                }}
+              >
+                —
+              </button>
+              {library.map((icon) => (
+                <button
+                  key={icon.id}
+                  type="button"
+                  title={icon.name}
+                  className={`grid aspect-square place-items-center rounded-xl ${assigned[pickExt] === icon.id ? "bg-ink text-bg" : "bg-surface-2"}`}
+                  onClick={() => {
+                    updateSettings({ fileIcons: { ...assigned, [pickExt]: icon.id } });
+                    setPickExt(null);
+                  }}
+                >
+                  <SvgMark svg={icon.svg} className="size-6" />
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -664,9 +689,6 @@ function CoverSettings({ admin }: { admin: boolean }) {
     <div className="grid gap-4">
       <div>
         <h2 className="font-semibold">Порядок обложки</h2>
-        <p className="mt-1 text-sm text-muted">
-          При импорте условия идут сверху вниз. Неподходящий тип проекта пропускается. Если ничего не вышло — серые горы.
-        </p>
       </div>
       <ol className="grid gap-2">
         {rules.map((rule, index) => (
@@ -727,7 +749,7 @@ function CoverSettings({ admin }: { admin: boolean }) {
           </li>
         ))}
       </ol>
-      {rules.length === 0 && <p className="text-sm text-muted">Условий нет: у новых проектов останутся горы.</p>}
+      {rules.length === 0 && <p className="text-sm text-muted">Нет условий</p>}
       {admin && (
         <form
           className="rounded-2xl bg-surface-2 p-3"
@@ -799,7 +821,6 @@ function TagSettings({ admin }: { admin: boolean }) {
   return (
     <div>
       <h2 className="font-semibold">Общие теги</h2>
-      <p className="mt-1 text-sm text-muted">Список один на всех: он лежит на сервере вместе с тегами проектов.</p>
       <div className="mt-3 flex flex-wrap gap-1.5">
         {tags.map((tag) => (
           <span key={tag} className="inline-flex items-center gap-1 rounded-md bg-surface-2 px-2 py-1 text-sm">
