@@ -55,7 +55,7 @@ export function Desk() {
   }, []);
 
   useEffect(() => {
-    if (!hydrated) return;
+    if (!hydrated || !user) return;
     let cancelled = false;
     const projects = useStudio.getState().projects.filter((project) => project.cover?.startsWith("data:"));
     void (async () => {
@@ -85,7 +85,7 @@ export function Desk() {
     return () => {
       cancelled = true;
     };
-  }, [hydrated]);
+  }, [hydrated, user?.id]);
 
   useEffect(() => {
     if (!hydrated || !user || !getServerUrl()) return;
@@ -128,6 +128,14 @@ export function Desk() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [closeTransient]);
+
+  if (!hydrated) {
+    return (
+      <main className="grid min-h-dvh place-items-center bg-bg text-ink">
+        <p className="text-sm text-muted">Загрузка…</p>
+      </main>
+    );
+  }
 
   if (!user) return <LoginScreen />;
 

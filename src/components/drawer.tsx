@@ -507,7 +507,7 @@ function ProjectGallery({ vault, project }: { vault: Vault; project: Project }) 
       {open && (
         <div className="mt-3">
           {open.url ? (
-            <img src={open.url} alt={open.name} className="max-h-72 w-full rounded-2xl object-contain bg-surface-2" />
+            <img src={open.url} alt={open.name} className="max-h-[75vh] w-full rounded-2xl object-contain bg-surface-2" />
           ) : (
             <div className="grid h-40 place-items-center rounded-2xl bg-surface-2 text-sm text-muted">Не удалось показать файл</div>
           )}

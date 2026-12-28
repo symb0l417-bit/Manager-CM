@@ -1,14 +1,14 @@
 import { createReadStream } from "node:fs";
 import { createServer } from "node:http";
 import { randomBytes } from "node:crypto";
-import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const dir = process.env.DATA_DIR || path.dirname(fileURLToPath(import.meta.url));
 const dataFile = path.join(dir, "data.json");
 const port = Number(process.env.PORT || 8787);
-const MAX_BODY = 8 * 1024 * 1024;
+const MAX_BODY = 16 * 1024 * 1024;
 
 function seed() {
   return {
@@ -70,11 +70,23 @@ async function load() {
     let dirty = JSON.stringify(slim) !== JSON.stringify(db.projects);
     db.projects = slim;
     if (!Array.isArray(db.log)) db.log = [];
+    if (!Array.isArray(db.vaults)) db.vaults = [];
+    if (!Array.isArray(db.types)) db.types = [];
+    if (!Array.isArray(db.people)) db.people = seed().people;
     if (upgradeDefaultAdmin()) dirty = true;
     if (dirty) await save();
-  } catch {
+  } catch (error) {
+    let existed = false;
+    try {
+      await stat(dataFile);
+      existed = true;
+      await rename(dataFile, `${dataFile}.broken-${Date.now()}`);
+    } catch {
+      existed = false;
+    }
     db = seed();
     await save();
+    if (existed) console.error("data.json повреждён, старый файл переименован, создан новый.", error);
   }
 }
 
@@ -92,7 +104,9 @@ function upgradeDefaultAdmin() {
 async function save() {
   await mkdir(dir, { recursive: true });
   db.projects = withoutEmbeddedCovers(db.projects);
-  await writeFile(dataFile, JSON.stringify(db));
+  const tmp = `${dataFile}.tmp`;
+  await writeFile(tmp, JSON.stringify(db));
+  await rename(tmp, dataFile);
 }
 
 function publicState() {
@@ -202,7 +216,7 @@ const server = createServer(async (req, res) => {
       const match = String(body.dataUrl || "").match(/^data:image\/[\w+.-]+;base64,(.+)$/);
       if (!id || !match) return send(res, 400, { error: "Нет изображения" });
       const bytes = Buffer.from(match[1], "base64");
-      if (bytes.length > 2_000_000) return send(res, 413, { error: "Обложка слишком большая" });
+      if (bytes.length > 6_000_000) return send(res, 413, { error: "Обложка слишком большая" });
       const folder = path.join(dir, "covers");
       await mkdir(folder, { recursive: true });
       await writeFile(path.join(folder, `${id}.jpg`), bytes);
@@ -269,7 +283,7 @@ const server = createServer(async (req, res) => {
       const missed = changesSince(body.revision);
       if (missed === null) return send(res, 200, { revision: db.revision, reset: true, state: publicState() });
       const applied = [];
-      for (const op of Array.isArray(body.ops) ? body.ops.slice(0, 200) : []) {
+      for (const op of Array.isArray(body.ops) ? body.ops.slice(0, 500) : []) {
         const clean = applyOp(op, user);
         if (clean) applied.push(clean);
       }
@@ -378,5 +392,6 @@ function sharedSettings(settings) {
 await load();
 server.listen(port, "0.0.0.0", () => {
   console.log(`Менеджер ЦМ сервер: http://0.0.0.0:${port}`);
+  console.log(`Данные: ${dataFile}`);
   console.log("Вход: admin / admin");
 });

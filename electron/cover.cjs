@@ -198,7 +198,7 @@ const SHELL_SCRIPT = [
   "  [Parameter(Mandatory = $true)][string]$Dest",
   ")",
   "$ErrorActionPreference = 'Stop'",
-  "$dll = Join-Path $env:TEMP 'cm-shellthumb-1.dll'",
+  "$dll = Join-Path $env:TEMP 'cm-shellthumb-2.dll'",
   "if (-not (Test-Path -LiteralPath $dll)) {",
   "  $code = @'",
   "using System;",
@@ -221,8 +221,8 @@ const SHELL_SCRIPT = [
   "        SHCreateItemFromParsingName(path, IntPtr.Zero, typeof(IShellItemImageFactory).GUID, out factory);",
   "        IntPtr hbmp;",
   "        SIZE size = new SIZE();",
-  "        size.cx = 800;",
-  "        size.cy = 600;",
+  "        size.cx = 1920;",
+  "        size.cy = 1440;",
   "        factory.GetImage(size, 0x1 | 0x8, out hbmp);",
   "        if (hbmp == IntPtr.Zero) throw new InvalidOperationException(\"no-thumb\");",
   "        try {",
@@ -257,7 +257,7 @@ const SHELL_SCRIPT = [
 
 async function shellScriptPath() {
   const os = require("node:os");
-  const file = path.join(os.tmpdir(), "cm-shellthumb-1.ps1");
+  const file = path.join(os.tmpdir(), "cm-shellthumb-2.ps1");
   try {
     const current = await fs.readFile(file, "utf8");
     if (current === SHELL_SCRIPT) return file;
@@ -381,7 +381,20 @@ async function videoFrame(file) {
   if (!(await ffmpegAvailable())) return { ok: false, error: "ffmpeg не установлен" };
   const os = require("node:os");
   const out = path.join(os.tmpdir(), `cm-video-${Date.now()}-${Math.random().toString(16).slice(2)}.jpg`);
-  const args = (stamp) => ["-y", "-ss", stamp, "-i", file, "-frames:v", "1", "-q:v", "3", out];
+  const args = (stamp) => [
+    "-y",
+    "-ss",
+    stamp,
+    "-i",
+    file,
+    "-frames:v",
+    "1",
+    "-vf",
+    "scale='min(1920,iw)':-2",
+    "-q:v",
+    "2",
+    out,
+  ];
   let result = await run("ffmpeg", args("1"), 30000);
   if (result.code !== 0) result = await run("ffmpeg", args("0"), 30000);
   if (result.code !== 0) return { ok: false, error: "Не удалось снять кадр из видео" };

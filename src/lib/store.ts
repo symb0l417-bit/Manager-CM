@@ -60,14 +60,6 @@ function withoutWorkingFile(project: { workingFile?: string | null; files?: stri
   return !project.workingFile && !detectWorkingFile(project.files ?? []);
 }
 
-function mergeVaults(remote: StudioState["vaults"], local: StudioState["vaults"]) {
-  const byId = new Map(remote.map((vault) => [vault.id, vault]));
-  for (const vault of local) {
-    if (!byId.has(vault.id)) byId.set(vault.id, vault);
-  }
-  return [...byId.values()];
-}
-
 function mergeRemoteProjects(remote: StudioState["projects"], local: StudioState["projects"]) {
   const previous = new Map(local.map((project) => [project.id, project]));
   return remote.map((project) => {
@@ -276,20 +268,11 @@ export const useStudio = create<StudioState>()(
         const name = login.trim();
         if (name) localStorage.setItem("cm-login", name);
         const url = getServerUrl();
-        const keepLook = get().settings;
         if (url) {
           try {
             const result = await remoteLogin(login, password);
-            applyingRemote = true;
-            const people = result.state.people as StudioState["people"];
-            const projects = mergeRemoteProjects(result.state.projects as StudioState["projects"], get().projects);
-            const remoteVaults = result.state.vaults as StudioState["vaults"];
+            applyServerSnapshot(result.state);
             set({
-              people,
-              vaults: mergeVaults(remoteVaults, get().vaults),
-              types: withStorageType(result.state.types as StudioState["types"], keepLook.folderPattern),
-              projects,
-              settings: mergeSharedSettings(result.state.settings, keepLook),
               sessionUserId: result.user.id,
               view: "home",
               selecting: false,
@@ -298,10 +281,6 @@ export const useStudio = create<StudioState>()(
               modal: null,
               filters: defaultFilters,
             });
-            revision = result.state.revision;
-            rememberSync(get());
-            synced.vaults = remoteVaults.map((item) => wireItem("vaults", item));
-            applyingRemote = false;
             void flushSync();
             get().pushToast("Подключено к серверу");
             return true;
@@ -1298,17 +1277,6 @@ function wireItem(bucket: SyncOp["bucket"], item: { id: string; cover?: string |
   return item;
 }
 
-function rememberSync(state: StudioState) {
-  synced = {
-    people: state.people.map((item) => wireItem("people", item)),
-    vaults: state.vaults.map((item) => wireItem("vaults", item)),
-    types: state.types.map((item) => wireItem("types", item)),
-    projects: state.projects.map((item) => wireItem("projects", item)),
-  };
-  syncedSettings = JSON.stringify(sharedSlice(state.settings));
-  syncedCatalog = catalogOf(state.settings);
-}
-
 function diffBucket(bucket: Exclude<SyncOp["bucket"], "settings">, current: Array<{ id: string }>): SyncOp[] {
   const previous = synced[bucket];
   const ops: SyncOp[] = [];
@@ -1388,38 +1356,97 @@ function applyRemoteOp(op: SyncOp) {
   applySyncedOp(op);
 }
 
-async function flushSync() {
+function applyServerSnapshot(remoteState: {
+  revision: number;
+  people: unknown[];
+  vaults: unknown[];
+  types: unknown[];
+  projects: unknown[];
+  settings: unknown;
+}) {
+  const local = useStudio.getState();
+  const remotePeople = remoteState.people as StudioState["people"];
+  const remoteVaults = remoteState.vaults as StudioState["vaults"];
+  const remoteTypes = remoteState.types as StudioState["types"];
+  const remoteProjects = remoteState.projects as StudioState["projects"];
+  const people = unionById(remotePeople, local.people);
+  const vaults = unionById(remoteVaults, local.vaults);
+  const types = withStorageType(unionById(remoteTypes, local.types), local.settings.folderPattern);
+  const projects = unionById(remoteProjects, local.projects, (remote, previous) => {
+    const remoteCover = remote.cover && !remote.cover.startsWith("data:") ? remote.cover : null;
+    const newer = Boolean(previous?.updatedAt && remote.updatedAt && previous.updatedAt > remote.updatedAt);
+    const cover = remoteCover || previous?.cover || null;
+    const next = {
+      ...(newer && previous ? { ...remote, ...previous } : remote),
+      cover,
+      coverSource: cover ? remote.coverSource || previous?.coverSource || null : null,
+    };
+    return withoutWorkingFile(next) ? { ...next, typeId: STORAGE_TYPE_ID } : next;
+  });
+  applyingRemote = true;
+  useStudio.setState({
+    people,
+    vaults,
+    types,
+    projects,
+    settings: mergeSharedSettings(remoteState.settings, local.settings),
+  });
+  synced = {
+    people: remotePeople.map((item) => wireItem("people", item)),
+    vaults: remoteVaults.map((item) => wireItem("vaults", item)),
+    types: remoteTypes.map((item) => wireItem("types", item)),
+    projects: remoteProjects.map((item) => wireItem("projects", item)),
+  };
+  const remoteSettings = (remoteState.settings && typeof remoteState.settings === "object"
+    ? remoteState.settings
+    : {}) as StudioState["settings"];
+  syncedSettings = JSON.stringify(sharedSlice(remoteSettings));
+  syncedCatalog = catalogOf(remoteSettings);
+  revision = remoteState.revision;
+  applyingRemote = false;
+}
+
+function unionById<T extends { id: string }>(remote: T[], local: T[], mapRemote?: (remote: T, previous: T | undefined) => T) {
+  const previous = new Map(local.map((item) => [item.id, item]));
+  const seen = new Set<string>();
+  const out: T[] = [];
+  for (const item of remote) {
+    seen.add(item.id);
+    out.push(mapRemote ? mapRemote(item, previous.get(item.id)) : item);
+  }
+  for (const item of local) {
+    if (!seen.has(item.id)) out.push(item);
+  }
+  return out;
+}
+
+let flushing = false;
+
+async function flushSync(quiet = false) {
+  if (flushing) return;
   const state = useStudio.getState();
   if (!getServerUrl() || !state.sessionUserId) return;
-  const ops = collectOps(state);
-  if (!ops.length) return;
+  flushing = true;
   try {
-    const result = await syncChanges(revision, ops);
-    if (result.reset && result.state) {
+    for (let round = 0; round < 40; round += 1) {
+      const ops = collectOps(useStudio.getState()).slice(0, 40);
+      const result = await syncChanges(revision, ops);
+      if (result.reset && result.state) {
+        applyServerSnapshot(result.state);
+        continue;
+      }
       applyingRemote = true;
-      const local = useStudio.getState();
-      const remoteVaults = result.state.vaults as StudioState["vaults"];
-      useStudio.setState({
-        people: result.state.people as StudioState["people"],
-        vaults: mergeVaults(remoteVaults, local.vaults),
-        types: withStorageType(result.state.types as StudioState["types"], local.settings.folderPattern),
-        projects: mergeRemoteProjects(result.state.projects as StudioState["projects"], local.projects),
-        settings: mergeSharedSettings(result.state.settings, local.settings),
-      });
+      for (const op of result.ops ?? []) applyRemoteOp(op);
+      for (const op of ops) applySyncedOp(op);
       revision = result.revision;
-      rememberSync(useStudio.getState());
-      synced.vaults = remoteVaults.map((item) => wireItem("vaults", item));
       applyingRemote = false;
-      void flushSync();
-      return;
+      if (!ops.length && !(result.ops && result.ops.length)) break;
     }
-    applyingRemote = true;
-    for (const op of result.ops ?? []) applyRemoteOp(op);
-    for (const op of ops) applySyncedOp(op);
-    revision = result.revision;
-    applyingRemote = false;
   } catch {
-    useStudio.getState().pushToast("Не удалось сохранить на сервер");
+    applyingRemote = false;
+    if (!quiet) useStudio.getState().pushToast("Не удалось сохранить на сервер");
+  } finally {
+    flushing = false;
   }
 }
 
@@ -1441,38 +1468,7 @@ useStudio.subscribe((state, prev) => {
 });
 
 setInterval(() => {
-  const state = useStudio.getState();
-  if (!getServerUrl() || !state.sessionUserId || pushTimer) return;
-  void syncChanges(revision, [])
-    .then((result) => {
-      if (result.reset && result.state) {
-        applyingRemote = true;
-        const local = useStudio.getState();
-        const remoteVaults = result.state.vaults as StudioState["vaults"];
-        useStudio.setState({
-          people: result.state.people as StudioState["people"],
-          vaults: mergeVaults(remoteVaults, local.vaults),
-          types: withStorageType(result.state.types as StudioState["types"], local.settings.folderPattern),
-          projects: mergeRemoteProjects(result.state.projects as StudioState["projects"], local.projects),
-          settings: mergeSharedSettings(result.state.settings, local.settings),
-        });
-        revision = result.revision;
-        rememberSync(useStudio.getState());
-        synced.vaults = remoteVaults.map((item) => wireItem("vaults", item));
-        applyingRemote = false;
-        void flushSync();
-        return;
-      }
-      if (!result.ops?.length) {
-        revision = result.revision;
-        return;
-      }
-      applyingRemote = true;
-      for (const op of result.ops) applyRemoteOp(op);
-      revision = result.revision;
-      applyingRemote = false;
-    })
-    .catch(() => undefined);
+  void flushSync(true);
 }, 5000);
 
 export function useSessionUser() {
