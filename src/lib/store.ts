@@ -145,6 +145,7 @@ export type StudioState = Data & {
   modal: Modal | null;
   toasts: Toast[];
   transfer: { label: string; percent: number } | null;
+  serverDown: boolean;
   login: (userId: string, password: string) => boolean;
   loginWithName: (login: string, password: string, api?: string) => Promise<boolean>;
   connectServer: (url: string) => Promise<void>;
@@ -249,6 +250,7 @@ export const useStudio = create<StudioState>()(
       modal: null,
       toasts: [],
       transfer: null,
+      serverDown: false,
 
       login: (userId, password) => {
         const person = get().people.find((item) => item.id === userId);
@@ -270,44 +272,61 @@ export const useStudio = create<StudioState>()(
         const name = login.trim();
         if (name) localStorage.setItem("cm-login", name);
         const url = getServerUrl();
-        if (url) {
-          try {
-            const result = await remoteLogin(login, password);
-            applyServerSnapshot(result.state);
-            set({
-              sessionUserId: result.user.id,
-              view: "home",
-              selecting: false,
-              selectedIds: [],
-              detailId: null,
-              modal: null,
-              filters: defaultFilters,
-            });
-            void flushSync();
-            get().pushToast("Подключено к серверу");
-            return true;
-          } catch (error) {
-            get().pushToast(error instanceof Error ? error.message : "Сервер недоступен");
-            return false;
-          }
+        if (!url) {
+          get().pushToast("Нужен адрес сервера");
+          return false;
         }
-        const person = get().people.find((item) => item.email.toLowerCase() === login.trim().toLowerCase());
-        return person ? get().login(person.id, password) : false;
+        try {
+          const result = await remoteLogin(login, password);
+          applyServerSnapshot(result.state);
+          set({
+            sessionUserId: result.user.id,
+            serverDown: false,
+            view: "home",
+            selecting: false,
+            selectedIds: [],
+            detailId: null,
+            modal: null,
+            filters: defaultFilters,
+          });
+          void flushSync();
+          get().pushToast("Подключено к серверу");
+          return true;
+        } catch (error) {
+          get().pushToast(error instanceof Error ? error.message : "Сервер недоступен");
+          return false;
+        }
       },
 
       connectServer: async (url) => {
-        setServerUrl(url);
-        get().pushToast(url ? "Адрес сервера сохранён" : "Сервер отключён");
+        const next = url.trim();
+        if (!next) {
+          get().pushToast("Нужен адрес сервера");
+          return;
+        }
+        setServerUrl(next);
+        get().pushToast("Адрес сервера сохранён");
       },
 
       logout: () => {
         setToken("");
+        revision = 0;
+        synced = { people: [], vaults: [], types: [], projects: [] };
+        syncedSettings = "";
+        syncedCatalog = "[]";
         set({
           sessionUserId: null,
+          serverDown: false,
+          people: [],
+          vaults: [],
+          projects: [],
+          types: [storageType(get().settings.folderPattern)],
+          deletedIds: { vaults: [], projects: [] },
           detailId: null,
           modal: null,
           selecting: false,
           selectedIds: [],
+          filesProjectId: null,
         });
       },
 
@@ -1186,19 +1205,7 @@ export const useStudio = create<StudioState>()(
       },
 
       resetDemo: () => {
-        const fresh = createSeed();
-        const session = get().sessionUserId;
-        set({
-          ...fresh,
-          sessionUserId: session && fresh.people.some((person) => person.id === session) ? session : "u-alina",
-          filters: defaultFilters,
-          view: "home",
-          selecting: false,
-          selectedIds: [],
-          detailId: null,
-          modal: null,
-        });
-        get().pushToast("Демо-стол восстановлен");
+        get().pushToast("Демо отключено: проекты и хранилища только на сервере");
       },
     }),
     {
@@ -1206,30 +1213,38 @@ export const useStudio = create<StudioState>()(
       storage: createJSONStorage(() => deskStorage),
       skipHydration: true,
       partialize: (state) => ({
-        schemaVersion: 1,
-        people: state.people,
-        vaults: state.vaults,
-        types: state.types,
-        projects: state.projects,
-        settings: state.settings,
-        deletedIds: state.deletedIds,
+        schemaVersion: 2,
+        localSettings: {
+          theme: state.settings.theme,
+          accent: state.settings.accent,
+          customAccent: state.settings.customAccent,
+          appPaths: state.settings.appPaths,
+          archivePath: state.settings.archivePath,
+          extraPrograms: state.settings.extraPrograms,
+          icons: state.settings.icons,
+          fileIcons: state.settings.fileIcons,
+        },
       }),
       merge: (persisted, current) => {
-        const saved = persisted as Partial<StudioState> & { schemaVersion?: number };
-        if (!saved || saved.schemaVersion !== 1 || !Array.isArray(saved.projects)) return current;
-        const deleted = saved.deletedIds ?? { vaults: [], projects: [] };
+        const saved = persisted as {
+          schemaVersion?: number;
+          settings?: StudioState["settings"];
+          localSettings?: Partial<StudioState["settings"]>;
+        };
+        const source = saved?.schemaVersion === 2 ? saved.localSettings : saved?.schemaVersion === 1 ? saved.settings : undefined;
+        if (!source) return { ...current, sessionUserId: null };
         return {
           ...current,
-          people: saved.people ?? current.people,
-          vaults: saved.vaults ?? current.vaults,
-          types: withStorageType(saved.types ?? current.types, current.settings.folderPattern),
-          projects: (saved.projects as StudioState["projects"]).map((project) =>
-            withoutWorkingFile(project) ? { ...project, typeId: STORAGE_TYPE_ID } : project,
-          ),
-          settings: { ...current.settings, ...saved.settings },
-          deletedIds: {
-            vaults: Array.isArray(deleted.vaults) ? deleted.vaults : [],
-            projects: Array.isArray(deleted.projects) ? deleted.projects : [],
+          settings: {
+            ...current.settings,
+            theme: source.theme ?? current.settings.theme,
+            accent: source.accent ?? current.settings.accent,
+            customAccent: source.customAccent ?? current.settings.customAccent,
+            archivePath: source.archivePath ?? current.settings.archivePath,
+            appPaths: { ...current.settings.appPaths, ...(source.appPaths ?? {}) },
+            extraPrograms: source.extraPrograms ?? current.settings.extraPrograms,
+            icons: source.icons ?? current.settings.icons,
+            fileIcons: source.fileIcons ?? current.settings.fileIcons,
           },
           sessionUserId: null,
         };
@@ -1413,20 +1428,15 @@ function applyServerSnapshot(remoteState: {
   const remoteProjects = remoteState.projects as StudioState["projects"];
   const deadVaults = new Set(local.deletedIds?.vaults ?? []);
   const deadProjects = new Set(local.deletedIds?.projects ?? []);
-  const people = unionById(remotePeople, local.people);
-  const vaults = unionById(remoteVaults, local.vaults).filter((item) => !deadVaults.has(item.id));
-  const types = withStorageType(unionById(remoteTypes, local.types), local.settings.folderPattern);
-  const projects = unionById(remoteProjects, local.projects, (remote, previous) => {
-    const remoteCover = remote.cover && !remote.cover.startsWith("data:") ? remote.cover : null;
-    const newer = Boolean(previous?.updatedAt && remote.updatedAt && previous.updatedAt > remote.updatedAt);
-    const cover = remoteCover || previous?.cover || null;
-    const next = {
-      ...(newer && previous ? { ...remote, ...previous } : remote),
-      cover,
-      coverSource: cover ? remote.coverSource || previous?.coverSource || null : null,
-    };
-    return withoutWorkingFile(next) ? { ...next, typeId: STORAGE_TYPE_ID } : next;
-  }).filter((item) => !deadProjects.has(item.id) && !deadVaults.has(item.vaultId));
+  const people = remotePeople.map((item) => wireItem("people", item) as StudioState["people"][number]);
+  const vaults = remoteVaults.filter((item) => !deadVaults.has(item.id));
+  const types = withStorageType(remoteTypes, local.settings.folderPattern);
+  const projects = remoteProjects
+    .map((item) => {
+      const wired = wireItem("projects", item) as StudioState["projects"][number];
+      return withoutWorkingFile(wired) ? { ...wired, typeId: STORAGE_TYPE_ID } : wired;
+    })
+    .filter((item) => !deadProjects.has(item.id) && !deadVaults.has(item.vaultId));
   applyingRemote = true;
   useStudio.setState({
     people,
@@ -1436,10 +1446,10 @@ function applyServerSnapshot(remoteState: {
     settings: mergeSharedSettings(remoteState.settings, local.settings),
   });
   synced = {
-    people: remotePeople.map((item) => wireItem("people", item)),
-    vaults: remoteVaults.map((item) => wireItem("vaults", item)),
+    people: people.map((item) => wireItem("people", item)),
+    vaults: vaults.map((item) => wireItem("vaults", item)),
     types: remoteTypes.map((item) => wireItem("types", item)),
-    projects: remoteProjects.map((item) => wireItem("projects", item)),
+    projects: projects.map((item) => wireItem("projects", item)),
   };
   const remoteSettings = (remoteState.settings && typeof remoteState.settings === "object"
     ? remoteState.settings
@@ -1448,20 +1458,6 @@ function applyServerSnapshot(remoteState: {
   syncedCatalog = catalogOf(remoteSettings);
   revision = remoteState.revision;
   applyingRemote = false;
-}
-
-function unionById<T extends { id: string }>(remote: T[], local: T[], mapRemote?: (remote: T, previous: T | undefined) => T) {
-  const previous = new Map(local.map((item) => [item.id, item]));
-  const seen = new Set<string>();
-  const out: T[] = [];
-  for (const item of remote) {
-    seen.add(item.id);
-    out.push(mapRemote ? mapRemote(item, previous.get(item.id)) : item);
-  }
-  for (const item of local) {
-    if (!seen.has(item.id)) out.push(item);
-  }
-  return out;
 }
 
 let flushing = false;
@@ -1498,31 +1494,16 @@ async function flushSync(quiet = false) {
       applyingRemote = false;
       if (!ops.length && !(result.ops && result.ops.length)) break;
     }
+    useStudio.setState({ serverDown: false });
     return true;
   } catch {
     applyingRemote = false;
-    if (!quiet) useStudio.getState().pushToast("Не удалось сохранить на сервер");
+    useStudio.setState({ serverDown: true });
+    if (!quiet) useStudio.getState().pushToast("Нет связи с сервером");
     return false;
   } finally {
     flushing = false;
   }
-}
-
-export async function refreshFromServer() {
-  const state = useStudio.getState();
-  if (!getServerUrl()) {
-    state.pushToast("Адрес сервера не задан");
-    return;
-  }
-  if (!state.sessionUserId) {
-    state.pushToast("Сначала войдите");
-    return;
-  }
-  for (let wait = 0; wait < 25 && flushing; wait += 1) {
-    await new Promise((resolve) => setTimeout(resolve, 200));
-  }
-  const ok = await flushSync(true);
-  useStudio.getState().pushToast(ok ? "Обновлено" : "Сервер не ответил");
 }
 
 useStudio.subscribe((state, prev) => {

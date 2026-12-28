@@ -30,7 +30,6 @@ export function SettingsView() {
   const settings = useStudio((state) => state.settings);
   const updateSettings = useStudio((state) => state.updateSettings);
   const toggleTheme = useStudio((state) => state.toggleTheme);
-  const resetDemo = useStudio((state) => state.resetDemo);
   const connectServer = useStudio((state) => state.connectServer);
   const [serverUrl, setUrl] = useState(getServerUrl());
   const [programName, setProgramName] = useState("");
@@ -458,7 +457,7 @@ export function SettingsView() {
                 {checking ? "Проверяю…" : "Проверить соединение"}
               </Button>
             </div>
-            <p className="mt-3 text-sm text-muted">После сохранения выйдите и войдите снова. Без адреса программа работает локально.</p>
+            <p className="mt-3 text-sm text-muted">Адрес обязателен. После смены выйдите и войдите снова: список проектов придёт с сервера.</p>
           </div>
         )}
 
@@ -504,10 +503,7 @@ export function SettingsView() {
         {section === "demo" && (
           <div>
             <h2 className="font-semibold">Демо-стол</h2>
-            <p className="mt-1 text-sm text-muted">Вернёт студийные проекты, людей и хранилища.</p>
-            <Button className="mt-3" variant="soft" onClick={resetDemo}>
-              Восстановить демо
-            </Button>
+            <p className="mt-1 text-sm text-muted">Локальный демо-стол отключён. Проекты, люди и хранилища живут только на сервере.</p>
           </div>
         )}
       </div>

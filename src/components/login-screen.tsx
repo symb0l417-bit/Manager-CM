@@ -17,10 +17,14 @@ export function LoginScreen() {
   }, []);
 
   async function submit() {
+    if (!api.trim()) {
+      setError("Нужен адрес сервера");
+      return;
+    }
     setBusy(true);
     const ok = await loginWithName(loginName, password, api);
     setBusy(false);
-    if (!ok) setError("Неверный логин или пароль");
+    if (!ok) setError("Сервер не пустил. Проверьте адрес, логин и пароль");
   }
 
   return (
@@ -59,6 +63,7 @@ export function LoginScreen() {
               <h1 className="text-2xl font-semibold">Менеджер ЦМ</h1>
             </div>
             <h2 className="mt-6 text-2xl font-semibold">Войти</h2>
+            <p className="mt-1 text-sm text-muted">Без сервера программа не открывается. Все проекты и хранилища берутся с него.</p>
             <label className="mt-5 block">
               <span className="mb-1.5 block text-sm font-medium">API</span>
               <input

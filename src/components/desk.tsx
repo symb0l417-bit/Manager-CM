@@ -39,6 +39,8 @@ export function Desk() {
   const setSelecting = useStudio((state) => state.setSelecting);
   const closeTransient = useStudio((state) => state.closeTransient);
   const hydrated = useStudio((state) => state.hydrated);
+  const serverDown = useStudio((state) => state.serverDown);
+  const logout = useStudio((state) => state.logout);
   const transfer = useStudio((state) => state.transfer);
   const pushToast = useStudio((state) => state.pushToast);
   const [updateTo, setUpdateTo] = useState("");
@@ -138,6 +140,20 @@ export function Desk() {
   }
 
   if (!user) return <LoginScreen />;
+
+  if (serverDown) {
+    return (
+      <main className="grid min-h-dvh place-items-center bg-bg px-6 text-center text-ink">
+        <div>
+          <h1 className="text-2xl font-semibold">Нет связи с сервером</h1>
+          <p className="mt-2 text-sm text-muted">Программа не работает без сервера. Проверьте адрес и что node запущен.</p>
+          <button type="button" className="mt-5 rounded-full bg-ink px-4 py-2 text-sm font-semibold text-bg" onClick={logout}>
+            Выйти
+          </button>
+        </div>
+      </main>
+    );
+  }
 
   return (
     <div className="flex h-dvh overflow-hidden bg-bg text-ink">
