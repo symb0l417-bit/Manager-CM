@@ -40,6 +40,7 @@ export function Desk() {
   const closeTransient = useStudio((state) => state.closeTransient);
   const hydrated = useStudio((state) => state.hydrated);
   const serverDown = useStudio((state) => state.serverDown);
+  const serverError = useStudio((state) => state.serverError);
   const logout = useStudio((state) => state.logout);
   const transfer = useStudio((state) => state.transfer);
   const pushToast = useStudio((state) => state.pushToast);
@@ -145,8 +146,10 @@ export function Desk() {
     return (
       <main className="grid min-h-dvh place-items-center bg-bg px-6 text-center text-ink">
         <div>
-          <h1 className="text-2xl font-semibold">Нет связи с сервером</h1>
-          <p className="mt-2 text-sm text-muted">Программа не работает без сервера. Проверьте адрес и что node запущен.</p>
+          <h1 className="text-2xl font-semibold">{serverError || "Нет связи с сервером"}</h1>
+          <p className="mt-2 max-w-md text-sm text-muted">
+            Проверка адреса только стучится в сервер. Вход ещё и записывает данные. Если здесь «Ошибка сервера», замените server/index.mjs и перезапустите node, data.json не трогайте.
+          </p>
           <button type="button" className="mt-5 rounded-full bg-ink px-4 py-2 text-sm font-semibold text-bg" onClick={logout}>
             Выйти
           </button>

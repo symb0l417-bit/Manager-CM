@@ -1,7 +1,7 @@
 import { createReadStream } from "node:fs";
 import { createServer } from "node:http";
 import { randomBytes } from "node:crypto";
-import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, rm, stat, writeFile, copyFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -104,9 +104,16 @@ function upgradeDefaultAdmin() {
 async function save() {
   await mkdir(dir, { recursive: true });
   db.projects = withoutEmbeddedCovers(db.projects);
+  const payload = JSON.stringify(db);
   const tmp = `${dataFile}.tmp`;
-  await writeFile(tmp, JSON.stringify(db));
-  await rename(tmp, dataFile);
+  await writeFile(tmp, payload);
+  try {
+    await rename(tmp, dataFile);
+  } catch {
+    // Windows не заменяет существующий файл через rename и роняет синхронизацию.
+    await copyFile(tmp, dataFile);
+    await rm(tmp, { force: true });
+  }
 }
 
 function publicState() {

@@ -146,6 +146,7 @@ export type StudioState = Data & {
   toasts: Toast[];
   transfer: { label: string; percent: number } | null;
   serverDown: boolean;
+  serverError: string;
   login: (userId: string, password: string) => boolean;
   loginWithName: (login: string, password: string, api?: string) => Promise<boolean>;
   connectServer: (url: string) => Promise<void>;
@@ -251,6 +252,7 @@ export const useStudio = create<StudioState>()(
       toasts: [],
       transfer: null,
       serverDown: false,
+      serverError: "",
 
       login: (userId, password) => {
         const person = get().people.find((item) => item.id === userId);
@@ -282,6 +284,7 @@ export const useStudio = create<StudioState>()(
           set({
             sessionUserId: result.user.id,
             serverDown: false,
+            serverError: "",
             view: "home",
             selecting: false,
             selectedIds: [],
@@ -317,6 +320,7 @@ export const useStudio = create<StudioState>()(
         set({
           sessionUserId: null,
           serverDown: false,
+          serverError: "",
           people: [],
           vaults: [],
           projects: [],
@@ -1494,12 +1498,21 @@ async function flushSync(quiet = false) {
       applyingRemote = false;
       if (!ops.length && !(result.ops && result.ops.length)) break;
     }
-    useStudio.setState({ serverDown: false });
+    useStudio.setState({ serverDown: false, serverError: "" });
     return true;
-  } catch {
+  } catch (error) {
     applyingRemote = false;
-    useStudio.setState({ serverDown: true });
-    if (!quiet) useStudio.getState().pushToast("Нет связи с сервером");
+    const message = error instanceof Error ? error.message : "Нет связи с сервером";
+    if (message === "Нужен вход") {
+      useStudio.setState({ serverDown: false, serverError: "" });
+      useStudio.getState().logout();
+      useStudio.getState().pushToast("Сессия устарела, войдите снова");
+      return false;
+    }
+    const offline = /fetch|network|abort|econn|сервер не ответил/i.test(message);
+    const text = offline ? "Нет связи с сервером" : message;
+    useStudio.setState({ serverDown: true, serverError: text });
+    if (!quiet) useStudio.getState().pushToast(text);
     return false;
   } finally {
     flushing = false;
