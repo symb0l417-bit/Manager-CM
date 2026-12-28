@@ -288,7 +288,6 @@ export function FilesView() {
               <div className="mt-3">
                 <p className="truncate font-medium">{selected.name}</p>
                 <p className="text-sm text-muted">{selected.kind === "dir" ? "Папка" : formatSize(selected.size)}</p>
-                <p className="mt-2 text-xs text-muted">Двойной щелчок открывает файл.</p>
               </div>
             )}
         </aside>

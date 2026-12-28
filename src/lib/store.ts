@@ -1268,9 +1268,6 @@ export const useStudio = create<StudioState>()(
           customAccent: state.settings.customAccent,
           appPaths: state.settings.appPaths,
           archivePath: state.settings.archivePath,
-          extraPrograms: state.settings.extraPrograms,
-          icons: state.settings.icons,
-          fileIcons: state.settings.fileIcons,
         },
       }),
       merge: (persisted, current) => {
@@ -1347,6 +1344,9 @@ function mergeSharedSettings(remote: unknown, local: StudioState["settings"]): S
     customAccent: local.customAccent,
     archivePath: local.archivePath,
     appPaths: paths,
+    extraPrograms: Array.isArray(incoming.extraPrograms) ? incoming.extraPrograms : local.extraPrograms,
+    icons: Array.isArray(incoming.icons) ? incoming.icons : local.icons,
+    fileIcons: incoming.fileIcons && typeof incoming.fileIcons === "object" ? incoming.fileIcons : local.fileIcons,
   };
 }
 

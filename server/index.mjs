@@ -366,6 +366,9 @@ function applyOp(op, user) {
     };
     if (Array.isArray(op.value.tagCatalog)) next.tagCatalog = cleanTagList(op.value.tagCatalog);
     if (Array.isArray(op.value.coverRules)) next.coverRules = op.value.coverRules;
+    if (Array.isArray(op.value.extraPrograms)) next.extraPrograms = op.value.extraPrograms;
+    if (Array.isArray(op.value.icons)) next.icons = op.value.icons;
+    if (op.value.fileIcons && typeof op.value.fileIcons === "object") next.fileIcons = op.value.fileIcons;
     db.settings = next;
     return { kind: "put", bucket: "settings", id: "settings", value: sharedSettings(db.settings) };
   }
