@@ -19,6 +19,24 @@ function appIcon() {
   return candidates.find((file) => fsSync.existsSync(file));
 }
 
+function logFolder() {
+  return process.env.PORTABLE_EXECUTABLE_DIR || path.dirname(process.execPath);
+}
+
+function writeLog(message) {
+  const folder = logFolder();
+  const file = path.join(folder, "connection.log");
+  const line = `${new Date().toISOString()}  ${String(message ?? "").replace(/[\r\n]+/g, " ").slice(0, 500)}\n`;
+  try {
+    if (fsSync.existsSync(file) && fsSync.statSync(file).size > 2 * 1024 * 1024) {
+      fsSync.renameSync(file, path.join(folder, "connection.old.log"));
+    }
+    fsSync.appendFileSync(file, line);
+  } catch (error) {
+    console.error("Не удалось записать connection.log", error);
+  }
+}
+
 function createWindow() {
   mainWindow = new BrowserWindow({
     width: 1440,
@@ -64,6 +82,7 @@ function createWindow() {
   }
 
   mainWindow.webContents.on("did-fail-load", (_event, code, description) => {
+    writeLog(`интерфейс не открылся  ${description} (${code})`);
     const html = `<body style="font-family:sans-serif;padding:32px;background:#f3efe8">
       <h1>Не удалось открыть интерфейс</h1>
       <p>${description} (${code})</p>
@@ -424,6 +443,7 @@ function startStatic() {
 }
 
 app.whenReady().then(async () => {
+  writeLog(`старт  версия ${app.getVersion()}  лог ${path.join(logFolder(), "connection.log")}`);
   if (!isDev) staticServer = await startStatic();
   createWindow();
 
@@ -709,6 +729,11 @@ ipcMain.handle("app:export-frame", async (_event, input) => {
         ? "After Effects не отдал кадр. Откройте композицию и повторите."
         : "Premiere не отдал кадр. Откройте секвенцию и повторите."),
   };
+});
+
+ipcMain.handle("app:log", (_event, message) => {
+  writeLog(message);
+  return true;
 });
 
 ipcMain.handle("app:version", () => app.getVersion());

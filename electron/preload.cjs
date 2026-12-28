@@ -17,6 +17,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
     return () => ipcRenderer.removeListener("fs:move-progress", listener);
   },
   getVersion: () => ipcRenderer.invoke("app:version"),
+  log: (message) => ipcRenderer.invoke("app:log", String(message ?? "")),
   installUpdate: (input) => ipcRenderer.invoke("app:install-update", input),
   pickDirectory: () => ipcRenderer.invoke("fs:pick-directory"),
   checkDirectory: (path) => ipcRenderer.invoke("fs:check-directory", path),

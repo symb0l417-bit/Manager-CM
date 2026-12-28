@@ -19,6 +19,7 @@ import {
   uniqueFolder,
 } from "@/lib/format";
 import { getServerUrl, remoteLogin, removeCover, setServerUrl, setToken, syncChanges, uploadCover, type SyncOp } from "@/lib/remote";
+import { connectionLog } from "@/lib/log";
 import { createSeed } from "@/lib/seed";
 import { copyVersion, materializeProject, moveFolder, openInApp, projectFiles, readImageFile, watchMoveProgress, autoProjectCover } from "@/lib/fs";
 import { fitCover } from "@/lib/media";
@@ -274,6 +275,7 @@ export const useStudio = create<StudioState>()(
         const name = login.trim();
         if (name) localStorage.setItem("cm-login", name);
         const url = getServerUrl();
+        connectionLog(`вход «${name || "без логина"}» на ${url || "без адреса"}`);
         if (!url) {
           get().pushToast("Нужен адрес сервера");
           return false;
@@ -292,11 +294,14 @@ export const useStudio = create<StudioState>()(
             modal: null,
             filters: defaultFilters,
           });
+          connectionLog(`вход «${name}»: пустило, ревизия ${result.state?.revision ?? "?"}, проектов ${result.state?.projects?.length ?? 0}`);
           void flushSync();
           get().pushToast("Подключено к серверу");
           return true;
         } catch (error) {
-          get().pushToast(error instanceof Error ? error.message : "Сервер недоступен");
+          const message = error instanceof Error ? error.message : "Сервер недоступен";
+          connectionLog(`вход «${name}»: не пустило — ${message}`);
+          get().pushToast(message);
           return false;
         }
       },
@@ -308,6 +313,7 @@ export const useStudio = create<StudioState>()(
           return;
         }
         setServerUrl(next);
+        connectionLog(`адрес сервера сохранён: ${next}`);
         get().pushToast("Адрес сервера сохранён");
       },
 
@@ -1465,6 +1471,7 @@ function applyServerSnapshot(remoteState: {
 }
 
 let flushing = false;
+let lastQuietLog = 0;
 
 async function flushSync(quiet = false) {
   if (flushing) return false;
@@ -1475,6 +1482,16 @@ async function flushSync(quiet = false) {
     for (let round = 0; round < 40; round += 1) {
       const ops = collectOps(useStudio.getState()).slice(0, 40);
       const result = await syncChanges(revision, ops);
+      const incoming = result.ops?.length ?? 0;
+      const interesting = !quiet || ops.length > 0 || incoming > 0 || Boolean(result.reset);
+      if (interesting || Date.now() - lastQuietLog > 60_000) {
+        lastQuietLog = Date.now();
+        connectionLog(
+          result.reset
+            ? `синхронизация: сервер прислал базу целиком, ревизия ${result.state?.revision ?? "?"}`
+            : `синхронизация: ревизия ${revision} → ${result.revision}, отправили ${ops.length}, получили ${incoming}`,
+        );
+      }
       if (result.reset && result.state) {
         applyServerSnapshot(result.state);
         continue;
@@ -1503,6 +1520,7 @@ async function flushSync(quiet = false) {
   } catch (error) {
     applyingRemote = false;
     const message = error instanceof Error ? error.message : "Нет связи с сервером";
+    connectionLog(`синхронизация не прошла: ${message}`);
     if (message === "Нужен вход") {
       useStudio.setState({ serverDown: false, serverError: "" });
       useStudio.getState().logout();

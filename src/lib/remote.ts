@@ -1,3 +1,5 @@
+import { connectionLog } from "@/lib/log";
+
 const URL_KEY = "cm-server-url";
 const TOKEN_KEY = "cm-token";
 
@@ -28,20 +30,41 @@ export function setToken(token: string) {
 }
 
 async function request(path: string, init: RequestInit = {}) {
+  const method = (init.method || "GET").toUpperCase();
   const base = getServerUrl();
-  if (!base) throw new Error("Адрес сервера не задан");
-  const token = getToken();
-  const response = await fetch(`${base}${path}`, {
-    ...init,
-    headers: {
-      "content-type": "application/json",
-      ...(token ? { authorization: `Bearer ${token}` } : {}),
-      ...(init.headers || {}),
-    },
-  });
-  const body = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(body.error || "Сервер не ответил");
-  return body;
+  const started = Date.now();
+  if (!base) {
+    connectionLog(`${method} ${path}: адрес сервера не задан`);
+    throw new Error("Адрес сервера не задан");
+  }
+  let logged = false;
+  try {
+    const token = getToken();
+    const response = await fetch(`${base}${path}`, {
+      ...init,
+      headers: {
+        "content-type": "application/json",
+        ...(token ? { authorization: `Bearer ${token}` } : {}),
+        ...(init.headers || {}),
+      },
+    });
+    const body = await response.json().catch(() => ({}));
+    const ms = Date.now() - started;
+    if (!response.ok) {
+      const error = body.error || "Сервер не ответил";
+      logged = true;
+      connectionLog(`${method} ${base}${path}: ${response.status} ${error} (${ms} мс)`);
+      throw new Error(error);
+    }
+    if (path !== "/api/sync") connectionLog(`${method} ${base}${path}: ${response.status} (${ms} мс)`);
+    return body;
+  } catch (error) {
+    if (!logged) {
+      const message = error instanceof Error ? error.message : "Нет соединения";
+      connectionLog(`${method} ${base}${path}: нет соединения — ${message} (${Date.now() - started} мс)`);
+    }
+    throw error instanceof Error ? error : new Error("Нет соединения");
+  }
 }
 
 export async function pingServer(url: string) {
@@ -49,13 +72,22 @@ export async function pingServer(url: string) {
   if (!base) throw new Error("Впишите адрес сервера");
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 5000);
+  const started = Date.now();
   try {
     const response = await fetch(`${base}/api/update`, { signal: controller.signal });
-    if (response.ok || response.status === 401) return;
+    if (response.ok || response.status === 401) {
+      connectionLog(`проверка ${base}: ответ ${response.status} (${Date.now() - started} мс)`);
+      return;
+    }
+    connectionLog(`проверка ${base}: ответ ${response.status} (${Date.now() - started} мс)`);
     throw new Error("Сервер ответил ошибкой");
   } catch (error) {
-    if (error instanceof Error && error.name === "AbortError") throw new Error("Сервер не ответил");
+    if (error instanceof Error && error.name === "AbortError") {
+      connectionLog(`проверка ${base}: сервер не ответил за 5 с`);
+      throw new Error("Сервер не ответил");
+    }
     if (error instanceof Error && /Сервер ответил/.test(error.message)) throw error;
+    connectionLog(`проверка ${base}: нет соединения — ${error instanceof Error ? error.message : "ошибка"}`);
     throw new Error("Нет соединения");
   } finally {
     clearTimeout(timer);

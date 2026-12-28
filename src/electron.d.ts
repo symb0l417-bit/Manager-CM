@@ -4,6 +4,7 @@ declare global {
   interface Window {
     electronAPI?: {
       getVersion: () => Promise<string>;
+      log: (message: string) => Promise<boolean>;
       getPlatform: () => Promise<string>;
       pickDirectory: () => Promise<string | null>;
       pickProgram: () => Promise<string | null>;
