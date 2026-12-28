@@ -31,6 +31,7 @@ export function FilesView() {
   const [cursor, setCursor] = useState(0);
   const [selected, setSelected] = useState<DirEntry | null>(null);
   const [preview, setPreview] = useState("");
+  const [previewWidth, setPreviewWidth] = useState(360);
   const path = history[cursor] ?? [];
 
   const visibleVaults = vaults.filter((vault) => user && (user.role === "admin" || vault.memberIds.includes(user.id)) && !vault.disabled);
@@ -254,22 +255,43 @@ export function FilesView() {
           ))}
         </div>
         </div>
-        <aside className="mt-4 w-full shrink-0 border-t border-line pt-4 lg:mt-0 lg:w-64 lg:border-l lg:border-t-0 lg:pl-4 lg:pt-0">
-          <h2 className="text-sm font-semibold">Предпросмотр</h2>
-          {!selected && <p className="mt-3 text-sm text-muted">Выберите файл, как в проводнике.</p>}
-          {selected && preview && <img src={preview} alt="" className="mt-3 aspect-video w-full rounded-2xl object-cover" />}
-          {selected && !preview && (
-            <div className="mt-3 grid aspect-video place-items-center rounded-2xl bg-surface-2">
-              {selected.kind === "dir" ? <Folder className="size-10" /> : selectedGlyph ? <SvgMark svg={selectedGlyph.svg} className="size-10" /> : <Folder className="size-10 opacity-40" />}
-            </div>
-          )}
-          {selected && (
-            <div className="mt-3">
-              <p className="truncate font-medium">{selected.name}</p>
-              <p className="text-sm text-muted">{selected.kind === "dir" ? "Папка" : formatSize(selected.size)}</p>
-              <p className="mt-2 text-xs text-muted">Двойной щелчок открывает файл.</p>
-            </div>
-          )}
+        <aside
+          className="relative mt-4 w-full shrink-0 border-t border-line pt-4 lg:mt-0 lg:border-l lg:border-t-0 lg:pl-4 lg:pt-0"
+          style={{ width: previewWidth }}
+        >
+          <div
+            className="absolute -left-1 top-0 hidden h-full w-2 cursor-col-resize lg:block"
+            onPointerDown={(event) => {
+              event.preventDefault();
+              const startX = event.clientX;
+              const startW = previewWidth;
+              const move = (ev: PointerEvent) => {
+                const next = Math.max(240, Math.min(800, startW - (ev.clientX - startX)));
+                setPreviewWidth(next);
+              };
+              const up = () => {
+                window.removeEventListener("pointermove", move);
+                window.removeEventListener("pointerup", up);
+              };
+              window.addEventListener("pointermove", move);
+              window.addEventListener("pointerup", up);
+            }}
+          />
+            <h2 className="text-sm font-semibold">Предпросмотр</h2>
+            {!selected && <p className="mt-3 text-sm text-muted">Выберите файл, как в проводнике. Тяните левый край, чтобы изменить ширину.</p>}
+            {selected && preview && <img src={preview} alt="" className="mt-3 max-h-[70vh] w-full rounded-2xl object-contain" />}
+            {selected && !preview && (
+              <div className="mt-3 grid aspect-video place-items-center rounded-2xl bg-surface-2">
+                {selected.kind === "dir" ? <Folder className="size-10" /> : selectedGlyph ? <SvgMark svg={selectedGlyph.svg} className="size-10" /> : <Folder className="size-10 opacity-40" />}
+              </div>
+            )}
+            {selected && (
+              <div className="mt-3">
+                <p className="truncate font-medium">{selected.name}</p>
+                <p className="text-sm text-muted">{selected.kind === "dir" ? "Папка" : formatSize(selected.size)}</p>
+                <p className="mt-2 text-xs text-muted">Двойной щелчок открывает файл.</p>
+              </div>
+            )}
         </aside>
       </section>
     </div>

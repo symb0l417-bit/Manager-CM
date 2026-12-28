@@ -540,15 +540,15 @@ export const useStudio = create<StudioState>()(
               stored = null;
             } else if (cover.startsWith("data:")) {
               const fitted = await fitCover(cover);
+              stored = fitted;
               if (getServerUrl()) {
-                stored = (await uploadCover(id, fitted)) || null;
-                if (!stored) throw new Error("Сервер не принял обложку");
-              } else {
-                stored = fitted;
+                const uploaded = await uploadCover(id, fitted).catch(() => null);
+                if (uploaded) stored = uploaded;
+                else if (!quiet) get().pushToast("Сервер не принял обложку, сохранена локально");
               }
             }
           } catch (error) {
-            get().pushToast(error instanceof Error ? error.message : "Обложка не сохранилась на сервере");
+            get().pushToast(error instanceof Error ? error.message : "Обложка не сохранилась");
             return;
           }
           set((state) => ({
@@ -1005,12 +1005,14 @@ export const useStudio = create<StudioState>()(
             if (!home) continue;
             const rules = coverRulesOf(get().settings.coverRules);
             const appId = get().types.find((item) => item.id === project.typeId)?.appId ?? "";
-            const shot = await autoProjectCover(home.path, project.folderName, project.workingFile || "", appId, rules);
+            const shot = await Promise.race([
+              autoProjectCover(home.path, project.folderName, project.workingFile || "", appId, rules),
+              new Promise<{ ok: false; error: string }>((resolve) => setTimeout(() => resolve({ ok: false, error: "timeout" }), 20000)),
+            ]);
             if (shot.ok && shot.dataUrl) {
               get().setCover(project.id, shot.dataUrl, "auto", true);
               continue;
             }
-            if (shot.ok) continue;
             const source = folders.find((folder) => folder.name === project.folderName);
             const image = source?.images?.[0];
             if (!image) continue;

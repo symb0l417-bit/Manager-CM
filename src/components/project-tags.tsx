@@ -89,6 +89,52 @@ export function ProjectTags({ project }: { project: Project }) {
           </button>
         </span>
       ))}
+      {open && (
+        <div className="relative">
+          <input
+            autoFocus
+            value={draft}
+            placeholder="Тег"
+            className="h-7 w-32 rounded-md border border-line bg-surface-2 px-2 text-sm outline-none"
+            onChange={(event) => setDraft(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Escape") { setOpen(false); return; }
+              if (event.key !== "Enter" || !clean) return;
+              event.preventDefault();
+              const typed = clean.toLocaleLowerCase("ru");
+              const preferred =
+                suggestions.find((tag) => tag.toLocaleLowerCase("ru").startsWith(typed)) ?? draft;
+              add(preferred);
+            }}
+          />
+          {(suggestions.length > 0 || canCreate) && (
+            <div className="absolute left-0 top-full z-modal mt-1 w-48 rounded-xl border border-line bg-surface p-1 shadow-soft">
+              <ul className="max-h-40 overflow-y-auto">
+                {suggestions.map((tag) => (
+                  <li key={tag}>
+                    <button
+                      type="button"
+                      className="w-full rounded-lg px-2 py-1.5 text-left text-sm hover:bg-surface-2"
+                      onClick={() => add(tag)}
+                    >
+                      #{tag}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+              {canCreate && (
+                <button
+                  type="button"
+                  className="w-full rounded-lg px-2 py-1.5 text-left text-sm font-medium hover:bg-surface-2"
+                  onClick={() => add(clean)}
+                >
+                  Добавить «{clean}»
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      )}
       <button
         ref={plusRef}
         type="button"
@@ -99,51 +145,6 @@ export function ProjectTags({ project }: { project: Project }) {
       >
         <Plus className="size-3.5" strokeWidth={2} />
       </button>
-      {open && anchor && (
-        <div
-          className="fixed z-modal w-56 rounded-2xl border border-line bg-surface p-2 shadow-soft"
-          style={{ top: anchor.top, left: anchor.left }}
-        >
-          <input
-            autoFocus
-            value={draft}
-            placeholder="Тег"
-            className="h-9 w-full rounded-xl border border-line bg-surface-2 px-3 text-sm outline-none"
-            onChange={(event) => setDraft(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key !== "Enter" || !clean) return;
-              event.preventDefault();
-              const typed = clean.toLocaleLowerCase("ru");
-              const preferred =
-                suggestions.find((tag) => tag.toLocaleLowerCase("ru").startsWith(typed)) ?? draft;
-              add(preferred);
-            }}
-          />
-          <ul className="mt-2 max-h-40 overflow-y-auto">
-            {suggestions.map((tag) => (
-              <li key={tag}>
-                <button
-                  type="button"
-                  className="w-full rounded-lg px-2 py-1.5 text-left text-sm hover:bg-surface-2"
-                  onClick={() => add(tag)}
-                >
-                  #{tag}
-                </button>
-              </li>
-            ))}
-          </ul>
-          {canCreate && (
-            <button
-              type="button"
-              className="mt-1 w-full rounded-lg px-2 py-1.5 text-left text-sm font-medium hover:bg-surface-2"
-              onClick={() => add(clean)}
-            >
-              Добавить «{clean}»
-            </button>
-          )}
-          {!clean && suggestions.length === 0 && <p className="px-2 py-1.5 text-xs text-muted">Пока нет других тегов</p>}
-        </div>
-      )}
     </div>
   );
 }

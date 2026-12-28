@@ -574,26 +574,32 @@ function IconSettings({
         <h3 className="font-semibold">Иконки файлов</h3>
         <div className="mt-3 grid gap-2">
           {extensions.map((ext) => (
-            <label key={ext} className="grid grid-cols-[5rem_1fr] items-center gap-2 text-sm">
-              <span className="font-medium">.{ext}</span>
-              <select
-                className={fieldClass}
-                disabled={!admin}
-                value={assigned[ext] ?? ""}
-                onChange={(event) =>
-                  updateSettings({
-                    fileIcons: { ...assigned, [ext]: event.target.value },
-                  })
-                }
-              >
-                <option value="">Без иконки</option>
+            <div key={ext} className="flex flex-wrap items-center gap-2 text-sm">
+              <span className="w-16 shrink-0 font-medium">.{ext}</span>
+              <div className="flex flex-wrap gap-1">
+                <button
+                  type="button"
+                  title="Без иконки"
+                  disabled={!admin}
+                  onClick={() => updateSettings({ fileIcons: { ...assigned, [ext]: "" } })}
+                  className={`grid size-9 place-items-center rounded-lg text-xs ${!(assigned[ext]) ? "bg-ink text-bg" : "bg-surface-2"}`}
+                >
+                  —
+                </button>
                 {library.map((icon) => (
-                  <option key={icon.id} value={icon.id}>
-                    {icon.name}
-                  </option>
+                  <button
+                    key={icon.id}
+                    type="button"
+                    title={icon.name}
+                    disabled={!admin}
+                    onClick={() => updateSettings({ fileIcons: { ...assigned, [ext]: icon.id } })}
+                    className={`grid size-9 place-items-center rounded-lg ${assigned[ext] === icon.id ? "bg-ink text-bg" : "bg-surface-2"}`}
+                  >
+                    <SvgMark svg={icon.svg} className="size-4" />
+                  </button>
                 ))}
-              </select>
-            </label>
+              </div>
+            </div>
           ))}
         </div>
         {admin && (

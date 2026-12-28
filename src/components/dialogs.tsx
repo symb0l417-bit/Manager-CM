@@ -340,6 +340,7 @@ function PreviewForm({ projectId }: { projectId: string }) {
       setCover(projectId, await fitCover(dataUrl), "auto");
     } catch (error) {
       pushToast(error instanceof Error ? error.message : "Не удалось сохранить обложку");
+    } finally {
       setBusy(false);
     }
   }
@@ -361,6 +362,7 @@ function PreviewForm({ projectId }: { projectId: string }) {
       setCover(projectId, await fitCover(grabbed.dataUrl), "auto");
     } catch (error) {
       pushToast(error instanceof Error ? error.message : "Не удалось сделать превью");
+    } finally {
       setBusy(false);
     }
   }
@@ -378,13 +380,13 @@ function PreviewForm({ projectId }: { projectId: string }) {
           return;
         }
         pushToast(exported.error ?? "Кадр не получен");
-        setBusy(false);
         return;
       }
       const cover = await renderAutoExport(project?.cover ?? null, type?.tone ?? "sky");
       setCover(projectId, cover, "auto");
     } catch (error) {
       pushToast(error instanceof Error ? error.message : "Экспорт не вышел");
+    } finally {
       setBusy(false);
     }
   }
@@ -403,6 +405,7 @@ function PreviewForm({ projectId }: { projectId: string }) {
           void onFile(event.dataTransfer.files?.[0]);
         }}
       >
+        <div className="grid grid-cols-3 gap-3">
         <CoverChoice
           icon={<ImageIcon className="mt-0.5 size-5 text-sky" strokeWidth={1.75} />}
           title="Картинка из папки"
@@ -440,6 +443,7 @@ function PreviewForm({ projectId }: { projectId: string }) {
           disabled={busy}
           onClick={() => applyData(paintNameCover(project.name, type.tone))}
         />
+        </div>
         <section className="rounded-2xl border border-line p-4">
           <div className="flex items-start gap-3">
             <Aperture className="mt-0.5 size-5 text-sky" strokeWidth={1.75} />
@@ -507,15 +511,15 @@ function CoverChoice({
   onClick: () => void;
 }) {
   return (
-    <section className={`rounded-2xl border border-line p-4 ${disabled ? "opacity-50" : ""}`}>
-      <div className="flex items-start gap-3">
+    <section className={`flex flex-col rounded-2xl border border-line p-3 ${disabled ? "opacity-50" : ""}`}>
+      <div className="flex items-start gap-2">
         {icon}
-        <div>
-          <h3 className="font-semibold">{title}</h3>
-          <p className="path mt-1 text-sm text-muted">{text}</p>
+        <div className="min-w-0">
+          <h3 className="text-sm font-semibold leading-tight">{title}</h3>
+          <p className="path mt-1 line-clamp-2 text-xs text-muted">{text}</p>
         </div>
       </div>
-      <Button className="mt-3" variant="soft" disabled={disabled} onClick={onClick}>
+      <Button className="mt-2" variant="soft" disabled={disabled} onClick={onClick}>
         Использовать
       </Button>
     </section>
