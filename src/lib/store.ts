@@ -194,6 +194,7 @@ export type StudioState = Data & {
     folders: { name: string; files: string[]; images?: string[]; versions: { label: string; files: string[] }[]; updatedAt: string }[],
   ) => void;
   deleteVault: (id: string) => void;
+  deletedIds: { vaults: string[]; projects: string[] };
   disableVault: (id: string) => void;
   setWorkingFile: (id: string, file: string | null) => void;
   toggleMember: (vaultId: string, userId: string) => void;
@@ -236,6 +237,7 @@ export const useStudio = create<StudioState>()(
       types: [storageType("{date}_{name}")],
       projects: [],
       settings: blankSettings,
+      deletedIds: { vaults: [], projects: [] },
       hydrated: false,
       sessionUserId: null,
       view: "home",
@@ -781,6 +783,10 @@ export const useStudio = create<StudioState>()(
       deleteProjects: (ids) => {
         set((state) => ({
           projects: state.projects.filter((item) => !ids.includes(item.id)),
+          deletedIds: {
+            vaults: state.deletedIds?.vaults ?? [],
+            projects: [...new Set([...(state.deletedIds?.projects ?? []), ...ids])],
+          },
           selectedIds: [],
           selecting: false,
           modal: null,
@@ -1003,13 +1009,21 @@ export const useStudio = create<StudioState>()(
 
       deleteVault: (id) => {
         if (!requireAdmin(get())) return;
-        set((state) => ({
-          vaults: state.vaults.filter((item) => item.id !== id),
-          projects: state.projects.filter((item) => item.vaultId !== id),
-          modal: null,
-          filters: state.filters.vaultId === id ? { ...state.filters, vaultId: "all" } : state.filters,
-        }));
+        set((state) => {
+          const projectIds = state.projects.filter((item) => item.vaultId === id).map((item) => item.id);
+          return {
+            vaults: state.vaults.filter((item) => item.id !== id),
+            projects: state.projects.filter((item) => item.vaultId !== id),
+            deletedIds: {
+              vaults: [...new Set([...(state.deletedIds?.vaults ?? []), id])],
+              projects: [...new Set([...(state.deletedIds?.projects ?? []), ...projectIds])],
+            },
+            modal: null,
+            filters: state.filters.vaultId === id ? { ...state.filters, vaultId: "all" } : state.filters,
+          };
+        });
         get().pushToast("Хранилище удалено");
+        void flushSync();
       },
 
       disableVault: (id) => {
@@ -1198,10 +1212,12 @@ export const useStudio = create<StudioState>()(
         types: state.types,
         projects: state.projects,
         settings: state.settings,
+        deletedIds: state.deletedIds,
       }),
       merge: (persisted, current) => {
         const saved = persisted as Partial<StudioState> & { schemaVersion?: number };
         if (!saved || saved.schemaVersion !== 1 || !Array.isArray(saved.projects)) return current;
+        const deleted = saved.deletedIds ?? { vaults: [], projects: [] };
         return {
           ...current,
           people: saved.people ?? current.people,
@@ -1211,6 +1227,10 @@ export const useStudio = create<StudioState>()(
             withoutWorkingFile(project) ? { ...project, typeId: STORAGE_TYPE_ID } : project,
           ),
           settings: { ...current.settings, ...saved.settings },
+          deletedIds: {
+            vaults: Array.isArray(deleted.vaults) ? deleted.vaults : [],
+            projects: Array.isArray(deleted.projects) ? deleted.projects : [],
+          },
           sessionUserId: null,
         };
       },
@@ -1295,13 +1315,31 @@ function diffBucket(bucket: Exclude<SyncOp["bucket"], "settings">, current: Arra
   return ops;
 }
 
+function deadKeys(state: StudioState) {
+  return new Set([
+    ...(state.deletedIds?.vaults ?? []).map((id) => `vaults:${id}`),
+    ...(state.deletedIds?.projects ?? []).map((id) => `projects:${id}`),
+  ]);
+}
+
 function collectOps(state: StudioState): SyncOp[] {
+  const dead = deadKeys(state);
   const ops = [
     ...diffBucket("people", state.people),
-    ...diffBucket("vaults", state.vaults),
+    ...diffBucket("vaults", state.vaults.filter((item) => !dead.has(`vaults:${item.id}`))),
     ...diffBucket("types", state.types),
-    ...diffBucket("projects", state.projects),
-  ];
+    ...diffBucket("projects", state.projects.filter((item) => !dead.has(`projects:${item.id}`))),
+  ].filter((op) => !(op.kind === "put" && dead.has(`${op.bucket}:${op.id}`)));
+  for (const id of state.deletedIds?.vaults ?? []) {
+    if (!ops.some((op) => op.kind === "del" && op.bucket === "vaults" && op.id === id)) {
+      ops.push({ kind: "del", bucket: "vaults", id });
+    }
+  }
+  for (const id of state.deletedIds?.projects ?? []) {
+    if (!ops.some((op) => op.kind === "del" && op.bucket === "projects" && op.id === id)) {
+      ops.push({ kind: "del", bucket: "projects", id });
+    }
+  }
   const user = state.people.find((person) => person.id === state.sessionUserId);
   const nextSettings = JSON.stringify(sharedSlice(state.settings));
   if (user?.role === "admin" && nextSettings !== syncedSettings) {
@@ -1332,6 +1370,10 @@ function applySyncedOp(op: SyncOp) {
 }
 
 function applyRemoteOp(op: SyncOp) {
+  if (op.bucket !== "settings" && op.kind === "put" && deadKeys(useStudio.getState()).has(`${op.bucket}:${op.id}`)) {
+    applySyncedOp({ kind: "del", bucket: op.bucket, id: op.id });
+    return;
+  }
   if (op.bucket === "settings") {
     useStudio.setState((state) => ({ settings: mergeSharedSettings(op.value, state.settings) }));
     const current = useStudio.getState().settings;
@@ -1369,8 +1411,10 @@ function applyServerSnapshot(remoteState: {
   const remoteVaults = remoteState.vaults as StudioState["vaults"];
   const remoteTypes = remoteState.types as StudioState["types"];
   const remoteProjects = remoteState.projects as StudioState["projects"];
+  const deadVaults = new Set(local.deletedIds?.vaults ?? []);
+  const deadProjects = new Set(local.deletedIds?.projects ?? []);
   const people = unionById(remotePeople, local.people);
-  const vaults = unionById(remoteVaults, local.vaults);
+  const vaults = unionById(remoteVaults, local.vaults).filter((item) => !deadVaults.has(item.id));
   const types = withStorageType(unionById(remoteTypes, local.types), local.settings.folderPattern);
   const projects = unionById(remoteProjects, local.projects, (remote, previous) => {
     const remoteCover = remote.cover && !remote.cover.startsWith("data:") ? remote.cover : null;
@@ -1382,7 +1426,7 @@ function applyServerSnapshot(remoteState: {
       coverSource: cover ? remote.coverSource || previous?.coverSource || null : null,
     };
     return withoutWorkingFile(next) ? { ...next, typeId: STORAGE_TYPE_ID } : next;
-  });
+  }).filter((item) => !deadProjects.has(item.id) && !deadVaults.has(item.vaultId));
   applyingRemote = true;
   useStudio.setState({
     people,
@@ -1439,6 +1483,18 @@ async function flushSync(quiet = false) {
       for (const op of result.ops ?? []) applyRemoteOp(op);
       for (const op of ops) applySyncedOp(op);
       revision = result.revision;
+      const sentVaults = ops.filter((op) => op.kind === "del" && op.bucket === "vaults").map((op) => op.id);
+      const sentProjects = ops.filter((op) => op.kind === "del" && op.bucket === "projects").map((op) => op.id);
+      if (sentVaults.length || sentProjects.length) {
+        const dropVaults = new Set(sentVaults);
+        const dropProjects = new Set(sentProjects);
+        useStudio.setState((current) => ({
+          deletedIds: {
+            vaults: (current.deletedIds?.vaults ?? []).filter((id) => !dropVaults.has(id)),
+            projects: (current.deletedIds?.projects ?? []).filter((id) => !dropProjects.has(id)),
+          },
+        }));
+      }
       applyingRemote = false;
       if (!ops.length && !(result.ops && result.ops.length)) break;
     }

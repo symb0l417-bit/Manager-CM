@@ -281,7 +281,6 @@ const server = createServer(async (req, res) => {
     if (req.method === "POST" && url.pathname === "/api/sync") {
       const body = await readJson(req);
       const missed = changesSince(body.revision);
-      if (missed === null) return send(res, 200, { revision: db.revision, reset: true, state: publicState() });
       const applied = [];
       for (const op of Array.isArray(body.ops) ? body.ops.slice(0, 500) : []) {
         const clean = applyOp(op, user);
@@ -294,6 +293,7 @@ const server = createServer(async (req, res) => {
         if (db.log.length > 400) db.log = db.log.slice(-400);
         await save();
       }
+      if (missed === null) return send(res, 200, { revision: db.revision, reset: true, state: publicState() });
       return send(res, 200, { revision: db.revision, ops: missed });
     }
 
