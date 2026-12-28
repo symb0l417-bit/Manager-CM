@@ -332,6 +332,8 @@ export function createSeed() {
     accent: "sky",
     folderPattern: "{date}_{name}_{assignee}",
     archivePath: "",
+    filesPath: "",
+    chatPath: "",
     openOnCreate: true,
     appPaths: {
       photoshop: "C:\\Program Files\\Adobe\\Adobe Photoshop 2025\\Photoshop.exe",

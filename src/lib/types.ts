@@ -105,6 +105,8 @@ export type Settings = {
   customAccent?: string;
   folderPattern: string;
   archivePath: string;
+  filesPath?: string;
+  chatPath?: string;
   openOnCreate: boolean;
   appPaths: Record<AppId, string>;
   appEnabled: Record<AppId, boolean>;

@@ -1,7 +1,7 @@
 import { createReadStream } from "node:fs";
 import { createServer } from "node:http";
 import { randomBytes } from "node:crypto";
-import { mkdir, readFile, rename, rm, stat, writeFile, copyFile } from "node:fs/promises";
+import { mkdir, readFile, rename, rm, stat, writeFile, copyFile, cp } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -25,6 +25,8 @@ function seed() {
       accent: "sky",
       folderPattern: "{date}_{name}",
       archivePath: "",
+      filesPath: "",
+      chatPath: "",
       openOnCreate: true,
       appPaths: { photoshop: "", premiere: "", aftereffects: "", blender: "", vscode: "" },
       appEnabled: { photoshop: true, premiere: true, aftereffects: true, blender: true, vscode: true },
@@ -37,6 +39,101 @@ function seed() {
 
 let db = seed();
 const tokens = new Map();
+
+function storagePathOf(value) {
+  const raw = String(value || "").trim();
+  if (!raw || !path.isAbsolute(raw)) return "";
+  const resolved = path.resolve(raw);
+  if (resolved === path.parse(resolved).root) return "";
+  return resolved;
+}
+
+function filesRoot() {
+  return storagePathOf(db.settings?.filesPath) || dir;
+}
+
+function chatFileAt(files, chat) {
+  if (chat) return path.join(chat, "messages.json");
+  return path.join(files || dir, "chat", "messages.json");
+}
+
+function chatFile() {
+  return chatFileAt(storagePathOf(db.settings?.filesPath), storagePathOf(db.settings?.chatPath));
+}
+
+async function readJsonFile(file) {
+  try {
+    const parsed = JSON.parse(await readFile(file, "utf8"));
+    return Array.isArray(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+async function readChat() {
+  const files = [chatFile(), path.join(filesRoot(), "chat", "messages.json"), path.join(dir, "chat", "messages.json")];
+  for (const file of files) {
+    const parsed = await readJsonFile(file);
+    if (parsed) return parsed;
+  }
+  return null;
+}
+
+async function writeChat(messages) {
+  const file = chatFile();
+  await mkdir(path.dirname(file), { recursive: true });
+  const tmp = `${file}.tmp`;
+  await writeFile(tmp, JSON.stringify(messages));
+  try {
+    await rename(tmp, file);
+  } catch {
+    await copyFile(tmp, file);
+    await rm(tmp, { force: true });
+  }
+}
+
+async function moveAside(src, dest) {
+  if (path.resolve(src) === path.resolve(dest)) return;
+  try {
+    await stat(src);
+  } catch {
+    return;
+  }
+  try {
+    await stat(dest);
+    return;
+  } catch {
+    /* dest is free */
+  }
+  await mkdir(path.dirname(dest), { recursive: true });
+  try {
+    await rename(src, dest);
+  } catch {
+    await cp(src, dest, { recursive: true });
+    await rm(src, { recursive: true, force: true });
+  }
+}
+
+async function relocateStorage(prevFiles, prevChat) {
+  const nextFiles = filesRoot();
+  const oldFiles = prevFiles || dir;
+  if (path.resolve(oldFiles) !== path.resolve(nextFiles)) {
+    await moveAside(path.join(oldFiles, "covers"), path.join(nextFiles, "covers"));
+    await moveAside(path.join(oldFiles, "updates"), path.join(nextFiles, "updates"));
+  }
+  await moveAside(chatFileAt(prevFiles, prevChat), chatFile());
+}
+
+async function readFirst(paths) {
+  for (const file of paths) {
+    try {
+      return await readFile(file);
+    } catch {
+      /* try the next place */
+    }
+  }
+  return null;
+}
 
 function withoutEmbeddedCovers(projects) {
   if (!Array.isArray(projects)) return [];
@@ -74,7 +171,10 @@ async function load() {
     if (!Array.isArray(db.vaults)) db.vaults = [];
     if (!Array.isArray(db.types)) db.types = [];
     if (!Array.isArray(db.people)) db.people = seed().people;
-    if (!Array.isArray(db.messages)) db.messages = [];
+    const embeddedMessages = Array.isArray(db.messages) ? db.messages : [];
+    const storedMessages = await readChat();
+    db.messages = storedMessages ?? embeddedMessages;
+    if (!storedMessages && embeddedMessages.length) dirty = true;
     if (upgradeDefaultAdmin()) dirty = true;
     if (dirty) await save();
   } catch (error) {
@@ -106,7 +206,9 @@ function upgradeDefaultAdmin() {
 async function save() {
   await mkdir(dir, { recursive: true });
   db.projects = withoutEmbeddedCovers(db.projects);
-  const payload = JSON.stringify(db);
+  const messages = Array.isArray(db.messages) ? db.messages : [];
+  await writeChat(messages);
+  const payload = JSON.stringify({ ...db, messages: [] });
   const tmp = `${dataFile}.tmp`;
   await writeFile(tmp, payload);
   try {
@@ -176,26 +278,23 @@ const server = createServer(async (req, res) => {
     if (req.method === "GET" && url.pathname.startsWith("/api/covers/")) {
       if (!user) return send(res, 401, { error: "Нужен вход" });
       const name = path.basename(url.pathname);
-      const file = path.join(dir, "covers", name);
-      try {
-        const data = await readFile(file);
-        res.writeHead(200, {
-          "content-type": "image/jpeg",
-          "cache-control": "no-cache",
-          "access-control-allow-origin": "*",
-        });
-        res.end(data);
-        return;
-      } catch {
-        return send(res, 404, { error: "Обложка не найдена" });
-      }
+      const data = await readFirst([path.join(filesRoot(), "covers", name), path.join(dir, "covers", name)]);
+      if (!data) return send(res, 404, { error: "Обложка не найдена" });
+      res.writeHead(200, {
+        "content-type": "image/jpeg",
+        "cache-control": "no-cache",
+        "access-control-allow-origin": "*",
+      });
+      res.end(data);
+      return;
     }
 
     if (req.method === "GET" && url.pathname === "/api/update/file") {
       if (!user) return send(res, 401, { error: "Нужен вход" });
-      const file = path.join(dir, "updates", "ManagerCM.exe");
-      try {
-        const data = await readFile(file);
+      const file = path.join(filesRoot(), "updates", "ManagerCM.exe");
+      const legacy = path.join(dir, "updates", "ManagerCM.exe");
+      const data = await readFirst([file, legacy]);
+      if (!data) return send(res, 404, { error: "Обновление не загружено" });
         res.writeHead(200, {
           "content-type": "application/octet-stream",
           "content-length": data.length,
@@ -203,9 +302,6 @@ const server = createServer(async (req, res) => {
         });
         res.end(data);
         return;
-      } catch {
-        return send(res, 404, { error: "Обновление не загружено" });
-      }
     }
 
     if (req.method === "POST" && url.pathname === "/api/login") {
@@ -227,7 +323,7 @@ const server = createServer(async (req, res) => {
       if (!id || !match) return send(res, 400, { error: "Нет изображения" });
       const bytes = Buffer.from(match[1], "base64");
       if (bytes.length > 6_000_000) return send(res, 413, { error: "Обложка слишком большая" });
-      const folder = path.join(dir, "covers");
+      const folder = path.join(filesRoot(), "covers");
       await mkdir(folder, { recursive: true });
       await writeFile(path.join(folder, `${id}.jpg`), bytes);
       return send(res, 200, { path: `/api/covers/${id}.jpg` });
@@ -235,15 +331,22 @@ const server = createServer(async (req, res) => {
 
     if (req.method === "DELETE" && url.pathname.startsWith("/api/covers/")) {
       const id = path.basename(url.pathname).replace(/\.jpg$/i, "").replace(/[^\w-]/g, "");
-      if (id) await rm(path.join(dir, "covers", `${id}.jpg`), { force: true });
+      if (id) {
+        await rm(path.join(filesRoot(), "covers", `${id}.jpg`), { force: true });
+        await rm(path.join(dir, "covers", `${id}.jpg`), { force: true });
+      }
       return send(res, 200, { ok: true });
     }
 
     if (req.method === "GET" && url.pathname === "/api/update") {
       try {
-        return send(res, 200, JSON.parse(await readFile(path.join(dir, "updates", "version.json"), "utf8")));
+        return send(res, 200, JSON.parse(await readFile(path.join(filesRoot(), "updates", "version.json"), "utf8")));
       } catch {
-        return send(res, 200, { version: "", size: 0 });
+        try {
+          return send(res, 200, JSON.parse(await readFile(path.join(dir, "updates", "version.json"), "utf8")));
+        } catch {
+          return send(res, 200, { version: "", size: 0 });
+        }
       }
     }
 
@@ -258,7 +361,7 @@ const server = createServer(async (req, res) => {
         if (size > 400 * 1024 * 1024) return send(res, 413, { error: "Файл больше 400 МБ" });
         chunks.push(chunk);
       }
-      const folder = path.join(dir, "updates");
+      const folder = path.join(filesRoot(), "updates");
       await mkdir(folder, { recursive: true });
       await writeFile(path.join(folder, "ManagerCM.exe"), Buffer.concat(chunks));
       const meta = { version, size, at: new Date().toISOString() };
@@ -291,6 +394,8 @@ const server = createServer(async (req, res) => {
     if (req.method === "POST" && url.pathname === "/api/sync") {
       const body = await readJson(req);
       const missed = changesSince(body.revision);
+      const prevFiles = storagePathOf(db.settings?.filesPath);
+      const prevChat = storagePathOf(db.settings?.chatPath);
       const applied = [];
       for (const op of Array.isArray(body.ops) ? body.ops.slice(0, 500) : []) {
         const clean = applyOp(op, user);
@@ -301,6 +406,7 @@ const server = createServer(async (req, res) => {
         if (!Array.isArray(db.log)) db.log = [];
         db.log.push({ revision: db.revision, ops: applied });
         if (db.log.length > 400) db.log = db.log.slice(-400);
+        await relocateStorage(prevFiles, prevChat);
         await save();
       }
       if (missed === null) return send(res, 200, { revision: db.revision, reset: true, state: publicState() });
@@ -352,6 +458,8 @@ function applyOp(op, user) {
         accent: previous.accent,
         customAccent: previous.customAccent,
         archivePath: previous.archivePath,
+        filesPath: previous.filesPath,
+        chatPath: previous.chatPath,
       };
       return { kind: "put", bucket: "settings", id: "settings", value: sharedSettings(db.settings) };
     }
@@ -362,8 +470,10 @@ function applyOp(op, user) {
       theme: previous.theme,
       accent: previous.accent,
       customAccent: previous.customAccent,
-      archivePath: previous.archivePath,
     };
+    if (typeof op.value.archivePath === "string") next.archivePath = op.value.archivePath.trim();
+    if (typeof op.value.filesPath === "string") next.filesPath = op.value.filesPath.trim();
+    if (typeof op.value.chatPath === "string") next.chatPath = op.value.chatPath.trim();
     if (Array.isArray(op.value.tagCatalog)) next.tagCatalog = cleanTagList(op.value.tagCatalog);
     if (Array.isArray(op.value.coverRules)) next.coverRules = op.value.coverRules;
     if (Array.isArray(op.value.extraPrograms)) next.extraPrograms = op.value.extraPrograms;
@@ -410,11 +520,12 @@ function applyOp(op, user) {
 
 function sharedSettings(settings) {
   const source = settings || {};
-  const { appPaths, theme, accent, customAccent, archivePath, ...rest } = source;
+  const { appPaths, theme, accent, customAccent, ...rest } = source;
   return rest;
 }
 
 await load();
+await relocateStorage("", "");
 server.listen(port, "0.0.0.0", () => {
   console.log(`Менеджер ЦМ сервер: http://0.0.0.0:${port}`);
   console.log(`Данные: ${dataFile}`);

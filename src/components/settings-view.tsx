@@ -159,7 +159,7 @@ export function SettingsView() {
                   className={fieldClass}
                   value={settings.archivePath ?? ""}
                   disabled={!admin}
-                  placeholder="C:\\Archive"
+                  placeholder="\\\\server\\archive"
                   onChange={(event) => updateSettings({ archivePath: event.target.value })}
                 />
                 {admin && (
@@ -176,6 +176,26 @@ export function SettingsView() {
                   </Button>
                 )}
               </div>
+            </div>
+            <div className="mt-6">
+              <h3 className="font-semibold">Файлы</h3>
+              <input
+                className={`${fieldClass} mt-3`}
+                value={settings.filesPath ?? ""}
+                disabled={!admin}
+                placeholder="/mnt/cm/files"
+                onChange={(event) => updateSettings({ filesPath: event.target.value })}
+              />
+            </div>
+            <div className="mt-6">
+              <h3 className="font-semibold">Чат</h3>
+              <input
+                className={`${fieldClass} mt-3`}
+                value={settings.chatPath ?? ""}
+                disabled={!admin}
+                placeholder="/mnt/cm/chat"
+                onChange={(event) => updateSettings({ chatPath: event.target.value })}
+              />
             </div>
             <div className="mt-4 flex items-center justify-between gap-3">
               <span className="text-sm">Открывать программу при создании</span>

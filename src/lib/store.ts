@@ -1267,7 +1267,6 @@ export const useStudio = create<StudioState>()(
           accent: state.settings.accent,
           customAccent: state.settings.customAccent,
           appPaths: state.settings.appPaths,
-          archivePath: state.settings.archivePath,
         },
       }),
       merge: (persisted, current) => {
@@ -1313,7 +1312,7 @@ let syncedSettings = "";
 let syncedCatalog = "[]";
 
 function sharedSlice(settings: StudioState["settings"]) {
-  const { appPaths, theme, accent, customAccent, archivePath, ...rest } = settings;
+  const { appPaths, theme, accent, customAccent, ...rest } = settings;
   return rest;
 }
 
@@ -1342,8 +1341,10 @@ function mergeSharedSettings(remote: unknown, local: StudioState["settings"]): S
     theme: local.theme,
     accent: local.accent,
     customAccent: local.customAccent,
-    archivePath: local.archivePath,
     appPaths: paths,
+    archivePath: typeof incoming.archivePath === "string" && incoming.archivePath.trim() ? incoming.archivePath : local.archivePath,
+    filesPath: typeof incoming.filesPath === "string" ? incoming.filesPath : (local.filesPath ?? ""),
+    chatPath: typeof incoming.chatPath === "string" ? incoming.chatPath : (local.chatPath ?? ""),
     extraPrograms: Array.isArray(incoming.extraPrograms) ? incoming.extraPrograms : local.extraPrograms,
     icons: Array.isArray(incoming.icons) ? incoming.icons : local.icons,
     fileIcons: incoming.fileIcons && typeof incoming.fileIcons === "object" ? incoming.fileIcons : local.fileIcons,
