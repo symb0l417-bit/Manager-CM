@@ -5,6 +5,7 @@ directories:
 files:
   - electron/main.cjs
   - electron/preload.cjs
+  - electron/cover.cjs
   - package.json
   - "!**/node_modules/**"
 icon: public/icon.png
@@ -16,8 +17,8 @@ extraResources:
 win:
   target:
     - portable
-    - nsis
   icon: public/icon.png
+compression: store
 nsis:
   oneClick: true
   perMachine: false
