@@ -24,7 +24,7 @@ export function FilesView() {
   const [query, setQuery] = useState("");
   const [fileQuery, setFileQuery] = useState("");
   const [fileKind, setFileKind] = useState<"all" | "dir" | "file">("all");
-  const [mode, setMode] = useState<Mode>("grid");
+  const [mode, setMode] = useState<Mode>("list");
   const [entries, setEntries] = useState<DirEntry[]>([]);
   const [error, setError] = useState("");
   const [history, setHistory] = useState<string[][]>([[]]);
@@ -192,7 +192,7 @@ export function FilesView() {
                 Карточка
               </button>
             )}
-            {(["grid", "list", "details"] as Mode[]).map((item) => (
+            {(["list", "grid", "details"] as Mode[]).map((item) => (
               <button
                 key={item}
                 type="button"

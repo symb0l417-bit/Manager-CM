@@ -1467,9 +1467,9 @@ function unionById<T extends { id: string }>(remote: T[], local: T[], mapRemote?
 let flushing = false;
 
 async function flushSync(quiet = false) {
-  if (flushing) return;
+  if (flushing) return false;
   const state = useStudio.getState();
-  if (!getServerUrl() || !state.sessionUserId) return;
+  if (!getServerUrl() || !state.sessionUserId) return false;
   flushing = true;
   try {
     for (let round = 0; round < 40; round += 1) {
@@ -1498,12 +1498,31 @@ async function flushSync(quiet = false) {
       applyingRemote = false;
       if (!ops.length && !(result.ops && result.ops.length)) break;
     }
+    return true;
   } catch {
     applyingRemote = false;
     if (!quiet) useStudio.getState().pushToast("Не удалось сохранить на сервер");
+    return false;
   } finally {
     flushing = false;
   }
+}
+
+export async function refreshFromServer() {
+  const state = useStudio.getState();
+  if (!getServerUrl()) {
+    state.pushToast("Адрес сервера не задан");
+    return;
+  }
+  if (!state.sessionUserId) {
+    state.pushToast("Сначала войдите");
+    return;
+  }
+  for (let wait = 0; wait < 25 && flushing; wait += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+  const ok = await flushSync(true);
+  useStudio.getState().pushToast(ok ? "Обновлено" : "Сервер не ответил");
 }
 
 useStudio.subscribe((state, prev) => {

@@ -44,6 +44,24 @@ async function request(path: string, init: RequestInit = {}) {
   return body;
 }
 
+export async function pingServer(url: string) {
+  const base = url.trim().replace(/\/$/, "");
+  if (!base) throw new Error("Впишите адрес сервера");
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 5000);
+  try {
+    const response = await fetch(`${base}/api/update`, { signal: controller.signal });
+    if (response.ok || response.status === 401) return;
+    throw new Error("Сервер ответил ошибкой");
+  } catch (error) {
+    if (error instanceof Error && error.name === "AbortError") throw new Error("Сервер не ответил");
+    if (error instanceof Error && /Сервер ответил/.test(error.message)) throw error;
+    throw new Error("Нет соединения");
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function remoteLogin(login: string, password: string) {
   const body = await request("/api/login", {
     method: "POST",

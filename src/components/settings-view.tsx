@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { ACCENTS, APP_META, COVER_SOURCES, applyPattern, cleanTag, collectTags, coverRulesOf, NAME_TOKENS, namingVars } from "@/lib/format";
 import { appVersion, pickProgram, pickRoot } from "@/lib/fs";
 import { FILE_ICONS, TYPE_ICONS, defaultFileIcons, safeSvg } from "@/lib/library";
-import { getServerUrl, uploadUpdate } from "@/lib/remote";
+import { getServerUrl, pingServer, uploadUpdate } from "@/lib/remote";
 import { useSessionUser, useStudio } from "@/lib/store";
 import type { CoverRule, CoverSourceId, ExtraProgram } from "@/lib/types";
 import { APP_VERSION } from "@/lib/version";
@@ -41,6 +41,7 @@ export function SettingsView() {
   const [release, setRelease] = useState("");
   const [packageFile, setPackageFile] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
+  const [checking, setChecking] = useState(false);
   const [installed, setInstalled] = useState(APP_VERSION);
   const user = useSessionUser();
   const [section, setSection] = useState<(typeof SECTIONS)[number]["id"]>("theme");
@@ -439,6 +440,22 @@ export function SettingsView() {
               />
               <Button variant="soft" className="shrink-0" onClick={() => void connectServer(serverUrl)}>
                 Сохранить
+              </Button>
+              <Button
+                variant="soft"
+                className="shrink-0"
+                disabled={checking}
+                onClick={() => {
+                  setChecking(true);
+                  void pingServer(serverUrl)
+                    .then(() => useStudio.getState().pushToast("Соединение есть"))
+                    .catch((error: unknown) => {
+                      useStudio.getState().pushToast(error instanceof Error ? error.message : "Нет соединения");
+                    })
+                    .finally(() => setChecking(false));
+                }}
+              >
+                {checking ? "Проверяю…" : "Проверить соединение"}
               </Button>
             </div>
             <p className="mt-3 text-sm text-muted">После сохранения выйдите и войдите снова. Без адреса программа работает локально.</p>

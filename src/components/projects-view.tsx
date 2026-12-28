@@ -14,7 +14,7 @@ export function ProjectsView() {
   const setDetail = useStudio((state) => state.setDetail);
   const clearFilters = useStudio((state) => state.clearFilters);
   const setModal = useStudio((state) => state.setModal);
-  const [layout, setLayout] = useState<"grid" | "list">("grid");
+  const [layout, setLayout] = useState<"grid" | "list">("list");
 
   return (
     <div className="pt-5">
@@ -27,18 +27,6 @@ export function ProjectsView() {
           <div className="flex rounded-full border border-line bg-surface p-1">
             <button
               type="button"
-              aria-label="Сетка"
-              aria-pressed={layout === "grid"}
-              onClick={() => setLayout("grid")}
-              className={cn(
-                "grid size-9 place-items-center rounded-full",
-                layout === "grid" && "bg-sky-soft",
-              )}
-            >
-              <LayoutGrid className="size-4" strokeWidth={1.75} />
-            </button>
-            <button
-              type="button"
               aria-label="Список"
               aria-pressed={layout === "list"}
               onClick={() => setLayout("list")}
@@ -48,6 +36,18 @@ export function ProjectsView() {
               )}
             >
               <List className="size-4" strokeWidth={1.75} />
+            </button>
+            <button
+              type="button"
+              aria-label="Сетка"
+              aria-pressed={layout === "grid"}
+              onClick={() => setLayout("grid")}
+              className={cn(
+                "grid size-9 place-items-center rounded-full",
+                layout === "grid" && "bg-sky-soft",
+              )}
+            >
+              <LayoutGrid className="size-4" strokeWidth={1.75} />
             </button>
           </div>
         </div>
@@ -97,6 +97,11 @@ export function ProjectsView() {
                   <span className="block text-sm text-muted">
                     {type ? typeLabel(type) : "Проект"} · {formatSmart(project.updatedAt)}
                   </span>
+                  {(project.tags ?? []).length > 0 && (
+                    <span className="mt-0.5 block truncate text-xs text-muted">
+                      {(project.tags ?? []).map((tag) => `#${tag}`).join(" ")}
+                    </span>
+                  )}
                 </span>
                 <span className={cn("hidden rounded-full px-2.5 py-1 text-xs font-semibold sm:inline", project.archived ? "bg-mint-soft" : statusClass(project.status))}>
                   {project.archived ? "Архив" : statusLabel(project.status)}

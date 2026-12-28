@@ -1,6 +1,6 @@
 import { Moon, Plus, Search, Sun } from "lucide-react";
 import { canSeeVault, filtersActive, statusLabel } from "@/lib/format";
-import { useSessionUser, useStudio, useVisibleProjects } from "@/lib/store";
+import { refreshFromServer, useSessionUser, useStudio, useVisibleProjects } from "@/lib/store";
 import type { Status } from "@/lib/types";
 import { Button, selectClass } from "@/components/ui";
 
@@ -55,6 +55,9 @@ export function Topbar() {
           onClick={() => setView("projects")}
         >
           Найти
+        </Button>
+        <Button variant="soft" onClick={() => void refreshFromServer()}>
+          Обновить
         </Button>
         <button
           type="button"

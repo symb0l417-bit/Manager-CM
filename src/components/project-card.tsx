@@ -102,6 +102,9 @@ export function ProjectCard({ project }: { project: Project }) {
             <span>{latest ? latest.label : "без версий"}</span>
             <span>{formatSmart(project.updatedAt)}</span>
           </div>
+          {(project.tags ?? []).length > 0 && (
+            <p className="truncate text-xs text-muted">{(project.tags ?? []).map((tag) => `#${tag}`).join(" ")}</p>
+          )}
           <AvatarStack people={assignees} />
         </div>
       </button>

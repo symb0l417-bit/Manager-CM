@@ -7,6 +7,7 @@ import { coverSrc } from "@/lib/remote";
 import { useSessionUser, useStudio } from "@/lib/store";
 import type { Project, Status, Vault } from "@/lib/types";
 import { Button, IconButton, Mountains, SvgMark, fieldClass } from "@/components/ui";
+import { ProjectTags } from "@/components/project-tags";
 
 const IMAGE_EXT = ["png", "jpg", "jpeg", "webp", "gif", "bmp"];
 
@@ -91,6 +92,9 @@ function DrawerBody({ projectId }: { projectId: string }) {
             <div className="min-w-0">
               <p className="text-sm text-muted">{typeLabel(type)}</p>
               <h2 className="truncate text-2xl font-semibold">{project.name}</h2>
+              <div className="mt-2">
+                <ProjectTags project={project} />
+              </div>
             </div>
             <IconButton label="Закрыть" onClick={() => setDetail(null)}>
               <X className="size-5" />
