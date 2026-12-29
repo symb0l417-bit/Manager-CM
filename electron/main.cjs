@@ -978,6 +978,33 @@ ipcMain.handle("chat:open", async (_event, input) => {
   }
 });
 
+ipcMain.handle("chat:open-dir", async (_event, input) => {
+  try {
+    const dir = safeJoin(String(input?.root || ""), String(input?.folder || ""));
+    await fs.mkdir(dir, { recursive: true });
+    const result = await shell.openPath(dir);
+    return result ? { ok: false, error: result } : { ok: true };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : "Не удалось открыть папку" };
+  }
+});
+
+ipcMain.handle("chat:save-as", async (_event, input) => {
+  try {
+    const stored = path.basename(String(input?.name || ""));
+    if (!stored || stored === "messages.json" || stored.startsWith(".")) return { ok: false, error: "Нельзя сохранить этот файл" };
+    const file = safeJoin(safeJoin(String(input?.root || ""), String(input?.folder || "")), stored);
+    await fs.access(file);
+    const downloadName = path.basename(String(input?.downloadName || stored));
+    const result = await dialog.showSaveDialog({ title: "Сохранить", defaultPath: downloadName });
+    if (result.canceled || !result.filePath) return { ok: false, canceled: true };
+    await fs.copyFile(file, result.filePath);
+    return { ok: true };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : "Не удалось сохранить" };
+  }
+});
+
 ipcMain.handle("fs:upload-template", async (_event, input) => {
   const file = String(input?.file || "");
   const url = String(input?.url || "");

@@ -41,4 +41,6 @@ contextBridge.exposeInMainWorld("electronAPI", {
   loadChat: (root) => ipcRenderer.invoke("chat:load", root),
   saveChat: (input) => ipcRenderer.invoke("chat:save", input),
   openChatFile: (input) => ipcRenderer.invoke("chat:open", input),
+  openChatDir: (input) => ipcRenderer.invoke("chat:open-dir", input),
+  saveChatFile: (input) => ipcRenderer.invoke("chat:save-as", input),
 });

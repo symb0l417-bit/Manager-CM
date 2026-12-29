@@ -1,12 +1,11 @@
 import { useState } from "react";
 import { LayoutGrid, List } from "lucide-react";
 import { cn } from "@/lib/cn";
-import { canSeeVault, formatSmart, hello, KIND_LABEL, projectsCount, statusClass, statusLabel, todayLabel, toneFill, typeLabel } from "@/lib/format";
+import { canSeeVault, hello, KIND_LABEL, projectsCount, todayLabel, toneFill } from "@/lib/format";
 import { can } from "@/lib/access";
-import { coverSrc } from "@/lib/remote";
 import { useSessionUser, useStudio, useVisibleProjects } from "@/lib/store";
-import { AvatarStack, Button, EmptyState, FolderShape, Mountains } from "@/components/ui";
-import { ProjectCard } from "@/components/project-card";
+import { Button, EmptyState, FolderShape } from "@/components/ui";
+import { ProjectCard, ProjectRow } from "@/components/project-card";
 
 export function HomeView() {
   const user = useSessionUser();
@@ -16,9 +15,6 @@ export function HomeView() {
   const openVault = useStudio((state) => state.openVault);
   const clearFilters = useStudio((state) => state.clearFilters);
   const setModal = useStudio((state) => state.setModal);
-  const setDetail = useStudio((state) => state.setDetail);
-  const people = useStudio((state) => state.people);
-  const types = useStudio((state) => state.types);
   const roles = useStudio((state) => state.settings.roles);
   const visible = useVisibleProjects();
   const [layout, setLayout] = useState<"list" | "grid">("list");
@@ -116,43 +112,9 @@ export function HomeView() {
           />
         ) : layout === "list" ? (
           <div className="grid gap-2">
-            {visible.map((project) => {
-              const type = types.find((item) => item.id === project.typeId);
-              const assignees = project.assigneeIds
-                .map((id) => people.find((person) => person.id === id))
-                .filter((person) => person !== undefined);
-              return (
-                <button
-                  key={project.id}
-                  type="button"
-                  onClick={() => setDetail(project.id)}
-                  className="flex items-center gap-3 rounded-3xl border border-line bg-surface p-2 text-left"
-                >
-                  <div className="relative size-16 shrink-0 overflow-hidden rounded-2xl bg-surface-2">
-                    {project.cover ? (
-                      <img src={coverSrc(project.cover)} alt="" className="absolute inset-0 h-full w-full object-cover" />
-                    ) : (
-                      <Mountains className="absolute inset-0" />
-                    )}
-                  </div>
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate font-semibold">{project.name}</span>
-                    <span className="block text-sm text-muted">
-                      {type ? typeLabel(type) : "Проект"} · {formatSmart(project.updatedAt)}
-                    </span>
-                    {(project.tags ?? []).length > 0 && (
-                      <span className="mt-0.5 block truncate text-xs text-muted">
-                        {(project.tags ?? []).map((tag) => `#${tag}`).join(" ")}
-                      </span>
-                    )}
-                  </span>
-                  <span className={cn("hidden rounded-full px-2.5 py-1 text-xs font-semibold sm:inline", project.archived ? "bg-mint-soft" : statusClass(project.status))}>
-                    {project.archived ? "Архив" : statusLabel(project.status)}
-                  </span>
-                  <AvatarStack people={assignees} />
-                </button>
-              );
-            })}
+            {visible.map((project) => (
+              <ProjectRow key={project.id} project={project} />
+            ))}
           </div>
         ) : (
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">

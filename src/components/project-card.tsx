@@ -140,3 +140,60 @@ export function ProjectCard({ project }: { project: Project }) {
     </article>
   );
 }
+
+export function ProjectRow({ project }: { project: Project }) {
+  const people = useStudio((state) => state.people);
+  const types = useStudio((state) => state.types);
+  const selecting = useStudio((state) => state.selecting);
+  const selected = useStudio((state) => state.selectedIds.includes(project.id));
+  const toggleSelected = useStudio((state) => state.toggleSelected);
+  const setDetail = useStudio((state) => state.setDetail);
+  const type = types.find((item) => item.id === project.typeId);
+  const assignees = project.assigneeIds
+    .map((id) => people.find((person) => person.id === id))
+    .filter((person) => person !== undefined);
+
+  return (
+    <button
+      type="button"
+      onClick={() => (selecting ? toggleSelected(project.id) : setDetail(project.id))}
+      className={cn(
+        "flex w-full items-center gap-3 rounded-3xl border border-line bg-surface p-2 text-left",
+        selected && "bg-sky-soft ring-2 ring-inset ring-sky",
+      )}
+    >
+      {selecting && (
+        <span
+          className={cn(
+            "grid size-6 shrink-0 place-items-center rounded-full border",
+            selected ? "border-sky bg-sky text-paper" : "border-line bg-surface",
+          )}
+        >
+          {selected && <Check className="size-3.5" strokeWidth={2.5} />}
+        </span>
+      )}
+      <div className="relative size-16 shrink-0 overflow-hidden rounded-2xl bg-surface-2">
+        {project.cover ? (
+          <img src={coverSrc(project.cover)} alt="" className="absolute inset-0 h-full w-full object-cover" />
+        ) : (
+          <Mountains className="absolute inset-0" />
+        )}
+      </div>
+      <span className="min-w-0 flex-1">
+        <span className="block truncate font-semibold">{project.name}</span>
+        <span className="block text-sm text-muted">
+          {type ? typeLabel(type) : "Проект"} · {formatSmart(project.updatedAt)}
+        </span>
+        {(project.tags ?? []).length > 0 && (
+          <span className="mt-0.5 block truncate text-xs text-muted">
+            {(project.tags ?? []).map((tag) => `#${tag}`).join(" ")}
+          </span>
+        )}
+      </span>
+      <span className={cn("hidden rounded-full px-2.5 py-1 text-xs font-semibold sm:inline", project.archived ? "bg-mint-soft" : statusClass(project.status))}>
+        {project.archived ? "Архив" : statusLabel(project.status)}
+      </span>
+      <AvatarStack people={assignees} />
+    </button>
+  );
+}

@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
 import { format } from "date-fns";
-import { Paperclip, Pencil, Send, X } from "lucide-react";
+import { Download, Folder, Paperclip, Pencil, Send, X } from "lucide-react";
 import { formatSmart } from "@/lib/format";
 import { can } from "@/lib/access";
-import { chatAssetUrl, chatFolder, openChatFile, pickChatFiles } from "@/lib/fs";
+import { chatAssetUrl, chatFolder, openChatDir, openChatFile, pickChatFiles, saveChatFile } from "@/lib/fs";
 import { useSessionUser, useStudio } from "@/lib/store";
 import type { ChatAttachment, ChatMessage, Person, Tone } from "@/lib/types";
 import { cn } from "@/lib/cn";
@@ -109,31 +109,50 @@ export function ChatView() {
     <div className="grid h-full min-h-0 gap-3 overflow-hidden pt-4 lg:grid-cols-[22rem_minmax(0,1fr)]">
       <aside className="min-h-0 overflow-y-auto rounded-3xl border border-line bg-surface p-2">
         {peers.length === 0 && <p className="px-3 py-4 text-sm text-muted">Нет собеседников</p>}
-        {peers.map(({ person, last }) => (
-          <button
-            key={person.id}
-            type="button"
-            onClick={() => {
-              setPeerId(person.id);
-              setReply(null);
-              setEditing(null);
-              setText("");
-            }}
-            className={cn(
-              "mb-1 flex w-full items-center gap-3 rounded-2xl px-2 py-2 text-left",
-              peer?.id === person.id ? "bg-sky-soft" : "hover:bg-surface-2",
-            )}
-          >
-            <Avatar person={person} />
-            <span className="min-w-0 flex-1">
-              <span className="flex items-baseline justify-between gap-2">
-                <span className="truncate font-semibold">{person.name}</span>
-                {last && <span className="shrink-0 text-[11px] text-muted">{when(last.createdAt)}</span>}
-              </span>
-              <span className="mt-0.5 block truncate text-sm text-muted">{previewOf(last, projects)}</span>
-            </span>
-          </button>
-        ))}
+        {peers.map(({ person, last }) => {
+          const active = peer?.id === person.id;
+          return (
+            <div
+              key={person.id}
+              className={cn("mb-1 flex items-center rounded-2xl", active ? "bg-sky-soft" : "hover:bg-surface-2")}
+            >
+              <button
+                type="button"
+                onClick={() => {
+                  setPeerId(person.id);
+                  setReply(null);
+                  setEditing(null);
+                  setText("");
+                }}
+                className="flex min-w-0 flex-1 items-center gap-3 px-2 py-2 text-left"
+              >
+                <Avatar person={person} />
+                <span className="min-w-0 flex-1">
+                  <span className="flex items-baseline justify-between gap-2">
+                    <span className="truncate font-semibold">{person.name}</span>
+                    {last && <span className="shrink-0 text-[11px] text-muted">{when(last.createdAt)}</span>}
+                  </span>
+                  <span className="mt-0.5 block truncate text-sm text-muted">{previewOf(last, projects)}</span>
+                </span>
+              </button>
+              {active && (
+                <button
+                  type="button"
+                  aria-label="Папка чата"
+                  title="Папка чата"
+                  className="mr-1 grid size-9 shrink-0 place-items-center rounded-full hover:bg-surface"
+                  onClick={() => {
+                    void openChatDir(chatPath, chatFolder(user.name, person.name)).then((result) => {
+                      if (!result.ok) pushToast(result.error ?? "Не удалось открыть папку");
+                    });
+                  }}
+                >
+                  <Folder className="size-4" strokeWidth={1.75} />
+                </button>
+              )}
+            </div>
+          );
+        })}
       </aside>
       <section className="flex min-h-0 flex-col overflow-hidden rounded-3xl border border-line bg-surface">
         {peer ? (
@@ -340,7 +359,9 @@ function Avatar({ person, small }: { person: Person; small?: boolean }) {
 }
 
 function Attachment({ file, root, folder, mine }: { file: ChatAttachment; root: string; folder: string; mine: boolean }) {
+  const pushToast = useStudio((state) => state.pushToast);
   const [src, setSrc] = useState("");
+  const [open, setOpen] = useState(false);
   useEffect(() => {
     if (!file.path || file.path.startsWith("/api/") || !folder) return;
     let live = true;
@@ -351,16 +372,52 @@ function Attachment({ file, root, folder, mine }: { file: ChatAttachment; root: 
       live = false;
     };
   }, [file.path, root, folder]);
+
+  function reveal() {
+    if (!file.path || file.path.startsWith("/api/")) return;
+    void openChatFile(root, folder, file.path).then((result) => {
+      if (!result.ok) pushToast(result.error ?? "Не удалось открыть");
+    });
+  }
+
+  function save() {
+    if (!file.path || file.path.startsWith("/api/")) return;
+    void saveChatFile(root, folder, file.path, file.name).then((result) => {
+      if (!result.ok && !result.canceled) pushToast(result.error ?? "Не удалось сохранить");
+    });
+  }
+
   if (file.mime.startsWith("image/") && src) {
-    return <img src={src} alt={file.name} className="mt-2 max-h-48 rounded-xl object-cover" />;
+    return (
+      <>
+        <button type="button" className="mt-2 block" onClick={() => setOpen(true)}>
+          <img src={src} alt={file.name} className="max-h-48 rounded-xl object-cover" />
+        </button>
+        {open && (
+          <div className="z-modal fixed inset-0 flex flex-col bg-ink/80 p-4" onClick={() => setOpen(false)}>
+            <div className="flex justify-end gap-2" onClick={(event) => event.stopPropagation()}>
+              <button type="button" className="flex items-center gap-2 rounded-full bg-paper px-3 py-2 text-sm text-ink-fixed" onClick={reveal}>
+                Открыть
+              </button>
+              <button type="button" className="flex items-center gap-2 rounded-full bg-paper px-3 py-2 text-sm text-ink-fixed" onClick={save}>
+                <Download className="size-4" />
+                Сохранить
+              </button>
+              <button type="button" aria-label="Закрыть" className="grid size-10 place-items-center rounded-full bg-paper text-ink-fixed" onClick={() => setOpen(false)}>
+                <X className="size-4" />
+              </button>
+            </div>
+            <img src={src} alt={file.name} className="m-auto max-h-[calc(100%-4rem)] max-w-full object-contain" onClick={(event) => event.stopPropagation()} />
+          </div>
+        )}
+      </>
+    );
   }
   return (
     <button
       type="button"
       className={cn("mt-1 block max-w-full truncate text-left text-sm underline", mine ? "text-bg" : "text-ink")}
-      onClick={() => {
-        if (file.path && !file.path.startsWith("/api/")) void openChatFile(root, folder, file.path);
-      }}
+      onClick={reveal}
     >
       {file.name}
     </button>

@@ -61,6 +61,8 @@ type ElectronFs = {
     files?: { name?: string; mime?: string; sourcePath?: string; downloadUrl?: string; bytes?: Uint8Array }[];
   }) => Promise<{ ok: boolean; error?: string; message?: ChatMessage }>;
   openChatFile?: (input: { root: string; folder: string; name: string }) => Promise<{ ok: boolean; error?: string }>;
+  openChatDir?: (input: { root: string; folder: string }) => Promise<{ ok: boolean; error?: string }>;
+  saveChatFile?: (input: { root: string; folder: string; name: string; downloadName?: string }) => Promise<{ ok: boolean; canceled?: boolean; error?: string }>;
   exportFrame?: (input: { program: string; kind: string }) => Promise<{ ok: boolean; dataUrl?: string; error?: string }>;
   pickDirectory?: () => Promise<string | null>;
   checkDirectory?: (path: string) => Promise<{ ok: boolean; error?: string }>;
@@ -272,6 +274,18 @@ export async function openChatFile(root: string, folder: string, name: string) {
   const api = electron();
   if (!api?.openChatFile) return { ok: false, error: "Открытие файла доступно в десктопной версии" };
   return api.openChatFile({ root, folder, name });
+}
+
+export async function openChatDir(root: string, folder: string) {
+  const api = electron();
+  if (!api?.openChatDir) return { ok: false, error: "Папка открывается в десктопной версии" };
+  return api.openChatDir({ root, folder });
+}
+
+export async function saveChatFile(root: string, folder: string, name: string, downloadName?: string) {
+  const api = electron();
+  if (!api?.saveChatFile) return { ok: false as const, canceled: false, error: "Сохранение доступно в десктопной версии" };
+  return api.saveChatFile({ root, folder, name, downloadName });
 }
 
 export async function removeProjectDir(root: string, folder: string) {
