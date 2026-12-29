@@ -335,19 +335,75 @@ export function canSeeVault(user: Person, vault: Vault, roles?: RoleDef[]) {
   return vault.memberIds.includes(user.id);
 }
 
-export function workingCandidates(files: string[]) {
-  return files.filter((file) =>
-    Object.values(APP_META).some((meta) => file.toLowerCase().endsWith(meta.ext)),
-  );
+export function normalizeExt(ext: string) {
+  const clean = ext.trim().toLowerCase();
+  if (!clean) return "";
+  return clean.startsWith(".") ? clean : `.${clean}`;
 }
 
-export function detectWorkingFile(files: string[]) {
-  const candidates = workingCandidates(files);
-  if (candidates.length === 0) return null;
-  const preferred = Object.values(APP_META)
-    .map((meta) => candidates.find((file) => file.toLowerCase().endsWith(meta.ext)))
-    .find(Boolean);
-  return preferred ?? candidates[0];
+export function workExtensions(settings: {
+  appEnabled?: Record<string, boolean>;
+  extraPrograms?: { id: string; ext: string }[];
+  workExtOrder?: string[];
+}) {
+  const enabled = (id: string) => settings.appEnabled?.[id] !== false;
+  const listed: string[] = [];
+  for (const id of Object.keys(APP_META) as (keyof typeof APP_META)[]) {
+    if (!enabled(id)) continue;
+    const ext = normalizeExt(APP_META[id].ext);
+    if (ext && !listed.includes(ext)) listed.push(ext);
+  }
+  for (const program of settings.extraPrograms ?? []) {
+    if (!enabled(program.id)) continue;
+    const ext = normalizeExt(program.ext);
+    if (ext && !listed.includes(ext)) listed.push(ext);
+  }
+  const ranked: string[] = [];
+  for (const ext of (settings.workExtOrder ?? []).map(normalizeExt)) {
+    if (listed.includes(ext) && !ranked.includes(ext)) ranked.push(ext);
+  }
+  for (const ext of listed) if (!ranked.includes(ext)) ranked.push(ext);
+  return ranked;
+}
+
+export function programForFile(
+  file: string,
+  settings: {
+    appEnabled?: Record<string, boolean>;
+    extraPrograms?: { id: string; name: string; ext: string }[];
+    workExtOrder?: string[];
+  },
+) {
+  const lower = file.toLowerCase();
+  const programs = [
+    ...Object.entries(APP_META).map(([id, meta]) => ({ id, label: meta.label, ext: normalizeExt(meta.ext) })),
+    ...(settings.extraPrograms ?? []).map((program) => ({
+      id: program.id,
+      label: program.name,
+      ext: normalizeExt(program.ext),
+    })),
+  ].filter((program) => settings.appEnabled?.[program.id] !== false && program.ext);
+  for (const ext of workExtensions(settings)) {
+    if (!lower.endsWith(ext)) continue;
+    const program = programs.find((item) => item.ext === ext);
+    if (program) return program;
+  }
+  return null;
+}
+
+export function workingCandidates(files: string[], extensions: string[]) {
+  return files.filter((file) => {
+    const lower = file.toLowerCase();
+    return extensions.some((ext) => lower.endsWith(ext));
+  });
+}
+
+export function detectWorkingFile(files: string[], extensions: string[]) {
+  for (const ext of extensions) {
+    const found = files.find((file) => file.toLowerCase().endsWith(ext));
+    if (found) return found;
+  }
+  return null;
 }
 
 export function filtersActive(filters: Filters) {

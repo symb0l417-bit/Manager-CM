@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { ACCENTS, APP_META, COVER_SOURCES, applyPattern, cleanTag, collectTags, coverRulesOf, NAME_TOKENS, namingVars } from "@/lib/format";
+import { ACCENTS, APP_META, COVER_SOURCES, applyPattern, cleanTag, collectTags, coverRulesOf, NAME_TOKENS, namingVars, normalizeExt, workExtensions } from "@/lib/format";
 import { appVersion, pickAnyFile, pickProgram, pickRoot, uploadUpdateFile } from "@/lib/fs";
 import { FILE_ICONS, TYPE_ICONS, defaultFileIcons, safeSvg } from "@/lib/library";
 import { getServerUrl, fetchUpdateInfo, pingServer } from "@/lib/remote";
@@ -387,6 +387,57 @@ export function SettingsView() {
                 </form>
               )}
             </div>
+            {admin && (
+              <div className="mt-6 border-t border-line pt-5">
+                <h3 className="font-semibold">Порядок рабочего файла</h3>
+                <div className="mt-3 grid gap-2">
+                  {workExtensions(settings).map((ext, index, list) => {
+                    const names = [
+                      ...Object.entries(APP_META)
+                        .filter(([id, meta]) => settings.appEnabled?.[id] !== false && normalizeExt(meta.ext) === ext)
+                        .map(([, meta]) => meta.label),
+                      ...(settings.extraPrograms ?? [])
+                        .filter((program) => settings.appEnabled?.[program.id] !== false && normalizeExt(program.ext) === ext)
+                        .map((program) => program.name),
+                    ];
+                    return (
+                      <div key={ext} className="flex items-center gap-2 rounded-2xl bg-surface-2 px-3 py-2">
+                        <span className="w-16 shrink-0 font-semibold">{ext}</span>
+                        <span className="min-w-0 flex-1 truncate text-sm text-muted">{names.join(", ")}</span>
+                        <Button
+                          type="button"
+                          variant="soft"
+                          size="sm"
+                          disabled={index === 0}
+                          onClick={() => {
+                            const next = [...list];
+                            const [item] = next.splice(index, 1);
+                            next.splice(index - 1, 0, item);
+                            updateSettings({ workExtOrder: next });
+                          }}
+                        >
+                          Выше
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="soft"
+                          size="sm"
+                          disabled={index === list.length - 1}
+                          onClick={() => {
+                            const next = [...list];
+                            const [item] = next.splice(index, 1);
+                            next.splice(index + 1, 0, item);
+                            updateSettings({ workExtOrder: next });
+                          }}
+                        >
+                          Ниже
+                        </Button>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
           </div>
         )}
 

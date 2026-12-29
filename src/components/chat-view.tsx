@@ -394,7 +394,7 @@ function Attachment({ file, root, folder, mine }: { file: ChatAttachment; root: 
           <img src={src} alt={file.name} className="max-h-48 rounded-xl object-cover" />
         </button>
         {open && (
-          <div className="z-modal fixed inset-0 flex flex-col bg-ink/80 p-4" onClick={() => setOpen(false)}>
+          <div className="z-modal fixed inset-0 flex flex-col bg-ink-fixed/80 p-4" onClick={() => setOpen(false)}>
             <div className="flex justify-end gap-2" onClick={(event) => event.stopPropagation()}>
               <button type="button" className="flex items-center gap-2 rounded-full bg-paper px-3 py-2 text-sm text-ink-fixed" onClick={reveal}>
                 Открыть

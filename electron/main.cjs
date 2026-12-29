@@ -1103,7 +1103,7 @@ ipcMain.handle("app:upload-update", async (_event, input) => {
   }
 });
 
-ipcMain.handle("app:install-update", async (_event, input) => {
+ipcMain.handle("app:install-update", async (event, input) => {
   const fileUrl = String(input?.url || "");
   const token = String(input?.token || "");
   if (!fileUrl) return { ok: false, error: "Нет адреса обновления" };
@@ -1113,21 +1113,36 @@ ipcMain.handle("app:install-update", async (_event, input) => {
   const folder = path.dirname(current);
   const dest = path.join(folder, "ManagerCM.update.exe");
   const previous = path.join(folder, "ManagerCM.previous.exe");
+  const sendProgress = (percent) => {
+    const value = Math.max(0, Math.min(100, Math.round(Number(percent) || 0)));
+    if (!event.sender.isDestroyed()) event.sender.send("app:update-progress", value);
+  };
   writeLog(`Обновление: скачиваю в ${dest}`);
   try {
+    sendProgress(0);
     const response = await fetch(fileUrl, { headers: token ? { authorization: `Bearer ${token}` } : {} });
     if (!response.ok) {
       writeLog(`Обновление: сервер ответил ${response.status}`);
       return { ok: false, error: "Не удалось скачать обновление" };
     }
+    const total = Number(response.headers.get("content-length")) || 0;
+    let received = 0;
     const out = fsSync.createWriteStream(dest);
     if (response.body) {
-      const { Readable } = require("node:stream");
+      const { Readable, Transform } = require("node:stream");
       const { pipeline } = require("node:stream/promises");
-      await pipeline(Readable.fromWeb(response.body), out);
+      const counter = new Transform({
+        transform(chunk, _encoding, callback) {
+          received += chunk.length;
+          sendProgress(total ? (received / total) * 100 : 0);
+          callback(null, chunk);
+        },
+      });
+      await pipeline(Readable.fromWeb(response.body), counter, out);
     } else {
       await fs.writeFile(dest, Buffer.from(await response.arrayBuffer()));
     }
+    sendProgress(100);
     const info = await fs.stat(dest);
     if (info.size < 100000) {
       writeLog(`Обновление: файл слишком маленький (${info.size})`);
@@ -1149,17 +1164,18 @@ ipcMain.handle("app:install-update", async (_event, input) => {
         /* старое имя свободно или предыдущий файл уже на месте */
       }
     }
+    const launch = swapped ? current : "";
+    if (launch) startUpdatedExe(launch);
     const bat = path.join(require("node:os").tmpdir(), "cm-update.bat");
     const log = path.join(folder, "connection.log");
     const script = swapped
       ? [
           "@echo off",
           "chcp 65001 >nul",
-          "ping 127.0.0.1 -n 6 >nul",
+          "ping 127.0.0.1 -n 8 >nul",
           `del /f /q "${previous}"`,
           `del /f /q "${dest}"`,
           `echo %date% %time%  Обновление установлено: ${current} >> "${log}"`,
-          `start "" "${current}"`,
         ].join("\r\n")
       : [
           "@echo off",
@@ -1192,7 +1208,7 @@ ipcMain.handle("app:install-update", async (_event, input) => {
     });
     helper.unref();
     writeLog("Обновление скачано, программа закроется");
-    setTimeout(() => app.quit(), 800);
+    setTimeout(() => app.quit(), 1500);
     return { ok: true };
   } catch (error) {
     const message = error instanceof Error ? error.message : "Не удалось установить";
@@ -1200,3 +1216,15 @@ ipcMain.handle("app:install-update", async (_event, input) => {
     return { ok: false, error: message };
   }
 });
+
+function startUpdatedExe(exe) {
+  const vbs = path.join(require("node:os").tmpdir(), "cm-launch.vbs");
+  const quoted = String(exe).replace(/"/g, '""');
+  fsSync.writeFileSync(vbs, `CreateObject("Wscript.Shell").Run """${quoted}""", 1, False\r\n`, "utf8");
+  const child = spawn("wscript.exe", ["//B", vbs], { detached: true, stdio: "ignore", windowsHide: true });
+  child.on("error", () => {
+    spawn("cmd.exe", ["/d", "/c", "start", "", exe], { detached: true, stdio: "ignore", windowsHide: true }).unref();
+  });
+  child.unref();
+  writeLog(`Обновление: запускаю ${exe}`);
+}

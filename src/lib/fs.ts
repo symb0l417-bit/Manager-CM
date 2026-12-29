@@ -48,6 +48,7 @@ type ElectronFs = {
   onMoveProgress?: (callback: (data: { percent: number; label: string }) => void) => () => void;
   getVersion?: () => Promise<string>;
   installUpdate?: (input: { url: string; token: string }) => Promise<{ ok: boolean; error?: string }>;
+  onUpdateProgress?: (callback: (percent: number) => void) => () => void;
   uploadUpdate?: (input: { file: string; url: string; token: string; version: string }) => Promise<{ ok: boolean; version?: string; size?: number; error?: string }>;
   pickFiles?: () => Promise<string[]>;
   assetOrigin?: () => Promise<string>;
@@ -196,6 +197,10 @@ export function watchMoveProgress(callback: (data: { percent: number; label: str
 
 export async function appVersion() {
   return (await electron()?.getVersion?.()) || "";
+}
+
+export function onUpdateProgress(callback: (percent: number) => void) {
+  return electron()?.onUpdateProgress?.(callback) ?? (() => undefined);
 }
 
 export async function installUpdate(url: string, token: string) {

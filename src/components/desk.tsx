@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useState } from "react";
 import { applyAccent, statusLabel } from "@/lib/format";
 import { can, type AccessKey } from "@/lib/access";
 import { fitCover } from "@/lib/media";
-import { appVersion, installUpdate } from "@/lib/fs";
+import { appVersion, installUpdate, onUpdateProgress } from "@/lib/fs";
 import { fetchUpdateInfo, getServerUrl, getToken, updateFileUrl, uploadCover } from "@/lib/remote";
 import { APP_VERSION } from "@/lib/version";
 import { useStudio, useSessionUser } from "@/lib/store";
@@ -51,6 +51,7 @@ export function Desk() {
   const pushToast = useStudio((state) => state.pushToast);
   const [updateTo, setUpdateTo] = useState("");
   const [updateHidden, setUpdateHidden] = useState("");
+  const [updatePercent, setUpdatePercent] = useState<number | null>(null);
   const [localVersion, setLocalVersion] = useState(APP_VERSION);
 
   useEffect(() => {
@@ -62,6 +63,8 @@ export function Desk() {
       live = false;
     };
   }, []);
+
+  useEffect(() => onUpdateProgress(setUpdatePercent), []);
 
   useEffect(() => {
     if (!hydrated || !user) return;
@@ -253,20 +256,33 @@ export function Desk() {
           <div className="relative w-full max-w-sm rounded-3xl bg-surface p-5 text-ink shadow-soft">
             <h2 className="text-lg font-semibold">Версия {updateTo}</h2>
             <p className="mt-2 text-sm text-muted">Сейчас установлена {localVersion}</p>
+            {updatePercent !== null && (
+              <div className="mt-4">
+                <div className="h-2 overflow-hidden rounded-full bg-surface-2">
+                  <div className="h-full rounded-full bg-sky" style={{ width: `${Math.max(4, Math.min(100, updatePercent))}%` }} />
+                </div>
+                <p className="mt-2 text-sm tabular-nums text-muted">{Math.round(updatePercent)}%</p>
+              </div>
+            )}
             <div className="mt-4 flex justify-end gap-2">
-              <button type="button" className="rounded-full px-4 py-2 text-sm" onClick={() => setUpdateHidden(updateTo)}>
+              <button type="button" className="rounded-full px-4 py-2 text-sm" disabled={updatePercent !== null} onClick={() => setUpdateHidden(updateTo)}>
                 Позже
               </button>
               <button
                 type="button"
-                className="rounded-full bg-ink px-4 py-2 text-sm font-semibold text-bg"
+                className="rounded-full bg-ink px-4 py-2 text-sm font-semibold text-bg disabled:opacity-40"
+                disabled={updatePercent !== null}
                 onClick={() => {
+                  setUpdatePercent(0);
                   void installUpdate(updateFileUrl(), getToken()).then((result) => {
-                    if (!result.ok) pushToast(result.error ?? "Не удалось установить");
+                    if (!result.ok) {
+                      setUpdatePercent(null);
+                      pushToast(result.error ?? "Не удалось установить");
+                    }
                   });
                 }}
               >
-                Установить
+                {updatePercent !== null ? "Загрузка" : "Установить"}
               </button>
             </div>
           </div>

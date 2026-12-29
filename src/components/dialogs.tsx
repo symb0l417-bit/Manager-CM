@@ -13,6 +13,7 @@ import {
   STORAGE_TYPE_ID,
   templateFileName,
   toneBg,
+  workExtensions,
   workingCandidates,
 } from "@/lib/format";
 import { cropToJpeg, fitCover, loadImage, paintNameCover, renderAutoExport } from "@/lib/media";
@@ -1121,7 +1122,7 @@ function ImportForm({ vaultId }: { vaultId: string }) {
               />
               <span className="min-w-0 flex-1">
                 <span className="block truncate font-medium">{folder.name}</span>
-                <span className="path text-muted">{detectWorkingFile(folder.files) ?? "рабочий файл не найден"}</span>
+                <span className="path text-muted">{detectWorkingFile(folder.files, workExtensions(useStudio.getState().settings)) ?? "рабочий файл не найден"}</span>
               </span>
               <WorkingMark files={folder.files} />
               <span className="text-xs text-muted">{folder.versions.length ? `${folder.versions.length} верс.` : ""}</span>
@@ -1145,8 +1146,9 @@ function ImportForm({ vaultId }: { vaultId: string }) {
 }
 
 function WorkingMark({ files }: { files: string[] }) {
-  const working = detectWorkingFile(files);
-  const candidates = workingCandidates(files);
+  const extensions = workExtensions(useStudio((state) => state.settings));
+  const working = detectWorkingFile(files, extensions);
+  const candidates = workingCandidates(files, extensions);
   if (!candidates.length) {
     return <span title="В папке нет рабочего файла" className="grid size-8 place-items-center rounded-xl bg-surface-2 text-muted">□</span>;
   }
@@ -1161,11 +1163,12 @@ function WorkingFileForm({ projectId }: { projectId: string }) {
   const setWorkingFile = useStudio((state) => state.setWorkingFile);
   const setModal = useStudio((state) => state.setModal);
   if (!project) return null;
-  const candidates = workingCandidates(project.files);
+  const extensions = workExtensions(useStudio((state) => state.settings));
+  const candidates = workingCandidates(project.files, extensions);
   return (
     <ModalFrame title="Рабочий файл" subtitle={project.name} onClose={() => setModal(null)}>
       <div className="grid gap-2">
-        {candidates.length === 0 && <p className="text-sm text-muted">В папке нет файла Photoshop, Premiere, After Effects или Blender.</p>}
+        {candidates.length === 0 && <p className="text-sm text-muted">Нет файла включённой программы</p>}
         {candidates.map((file) => (
           <button
             key={file}

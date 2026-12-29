@@ -122,6 +122,7 @@ export type Settings = {
   canvasPresets: CanvasPreset[];
   canvasPresetId: string;
   extraPrograms?: ExtraProgram[];
+  workExtOrder?: string[];
   icons?: IconAsset[];
   fileIcons?: Record<string, string>;
   coverRules?: CoverRule[];

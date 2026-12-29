@@ -26,6 +26,11 @@ contextBridge.exposeInMainWorld("electronAPI", {
   getVersion: () => ipcRenderer.invoke("app:version"),
   log: (message) => ipcRenderer.invoke("app:log", String(message ?? "")),
   installUpdate: (input) => ipcRenderer.invoke("app:install-update", input),
+  onUpdateProgress: (callback) => {
+    const listener = (_event, percent) => callback(percent);
+    ipcRenderer.on("app:update-progress", listener);
+    return () => ipcRenderer.removeListener("app:update-progress", listener);
+  },
   uploadUpdate: (input) => ipcRenderer.invoke("app:upload-update", input),
   pickFiles: () => ipcRenderer.invoke("app:pick-files"),
   assetOrigin: () => ipcRenderer.invoke("app:asset-origin"),

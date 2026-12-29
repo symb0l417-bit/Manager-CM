@@ -13,10 +13,12 @@ import {
   matchProject,
   namingVars,
   normalizeVaultPath,
+  programForFile,
   safeSegment,
   sortProjects,
   templateFileName,
   uniqueFolder,
+  workExtensions,
 } from "@/lib/format";
 import { getServerUrl, getToken, remoteLogin, removeCover, setServerUrl, setToken, syncChanges, uploadCover, type SyncOp } from "@/lib/remote";
 import { can, type AccessKey } from "@/lib/access";
@@ -59,8 +61,11 @@ function withStorageType(types: ProjectType[], folderPattern: string) {
   return [...types, storageType(folderPattern)];
 }
 
-function withoutWorkingFile(project: { workingFile?: string | null; files?: string[] }) {
-  return !project.workingFile && !detectWorkingFile(project.files ?? []);
+function withoutWorkingFile(
+  project: { workingFile?: string | null; files?: string[] },
+  settings: Parameters<typeof workExtensions>[0],
+) {
+  return !project.workingFile && !detectWorkingFile(project.files ?? [], workExtensions(settings));
 }
 
 function mergeRemoteProjects(remote: StudioState["projects"], local: StudioState["projects"]) {
@@ -74,7 +79,7 @@ function mergeRemoteProjects(remote: StudioState["projects"], local: StudioState
       cover,
       coverSource: cover ? project.coverSource || old?.coverSource || null : null,
     };
-    return withoutWorkingFile(next) ? { ...next, typeId: STORAGE_TYPE_ID } : next;
+    return withoutWorkingFile(next, useStudio.getState().settings) ? { ...next, typeId: STORAGE_TYPE_ID } : next;
   });
 }
 
@@ -1133,18 +1138,17 @@ export const useStudio = create<StudioState>()(
             skipped += 1;
             continue;
           }
-          const match = Object.entries(APP_META).find(([, meta]) =>
-            folder.files.some((file) => file.toLowerCase().endsWith(meta.ext)),
+          const extensions = workExtensions(state.settings);
+          const main = detectWorkingFile(folder.files, extensions);
+          const matched = (Object.keys(APP_META) as (keyof typeof APP_META)[]).find((id) =>
+            (main ?? "").toLowerCase().endsWith(APP_META[id].ext),
           );
-          const appId = (match?.[0] ?? "photoshop") as keyof typeof APP_META;
-          const hasWork = Boolean(detectWorkingFile(folder.files));
-          if (!hasWork && !types.some((item) => item.id === STORAGE_TYPE_ID)) {
+          if (!matched && !types.some((item) => item.id === STORAGE_TYPE_ID)) {
             types.push(storageType(state.settings.folderPattern));
           }
-          const type = hasWork
-            ? ensureType(appId)
+          const type = matched
+            ? ensureType(matched)
             : types.find((item) => item.id === STORAGE_TYPE_ID) ?? storageType(state.settings.folderPattern);
-          const main = detectWorkingFile(folder.files);
           const versions = [...folder.versions].reverse().map((version) => ({
             id: uid(),
             label: version.label,
@@ -1244,12 +1248,16 @@ export const useStudio = create<StudioState>()(
             projects: state.projects.map((project) => {
               if (project.id !== id) return project;
               const nextFile = file;
-              const appId = (Object.entries(APP_META).find(([, meta]) =>
-                (nextFile ?? "").toLowerCase().endsWith(meta.ext),
-              )?.[0] ?? null) as keyof typeof APP_META | null;
+              const lower = (nextFile ?? "").toLowerCase();
+              const appId = (Object.keys(APP_META) as (keyof typeof APP_META)[]).find((id) =>
+                lower.endsWith(APP_META[id].ext),
+              );
+              const extra = Boolean(nextFile && programForFile(nextFile, state.settings) && !appId);
               const typeId = nextFile && appId
                 ? types.find((item) => item.appId === appId && item.id !== STORAGE_TYPE_ID)?.id ?? project.typeId
-                : STORAGE_TYPE_ID;
+                : nextFile && extra
+                  ? project.typeId
+                  : STORAGE_TYPE_ID;
               return { ...project, workingFile: nextFile, typeId, updatedAt: new Date().toISOString() };
             }),
             modal: null,
@@ -1651,12 +1659,13 @@ function applyServerSnapshot(remoteState: {
     rememberPassword(wired.id, password);
     return { ...wired, password };
   });
+  const nextSettings = mergeSharedSettings(remoteState.settings, local.settings);
   const vaults = remoteVaults.filter((item) => !deadVaults.has(item.id));
   const types = withStorageType(remoteTypes, local.settings.folderPattern);
   const projects = remoteProjects
     .map((item) => {
       const wired = wireItem("projects", item) as StudioState["projects"][number];
-      return withoutWorkingFile(wired) ? { ...wired, typeId: STORAGE_TYPE_ID } : wired;
+      return withoutWorkingFile(wired, nextSettings) ? { ...wired, typeId: STORAGE_TYPE_ID } : wired;
     })
     .filter((item) => !deadProjects.has(item.id) && !deadVaults.has(item.vaultId));
   const messages = chatFromDisk
@@ -1669,7 +1678,7 @@ function applyServerSnapshot(remoteState: {
     types,
     projects,
     messages,
-    settings: mergeSharedSettings(remoteState.settings, local.settings),
+    settings: nextSettings,
   });
   synced = {
     people: people.map((item) => wireItem("people", item)),

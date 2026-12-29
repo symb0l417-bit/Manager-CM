@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Archive, ArchiveRestore, Copy, FileSymlink, FolderInput, FolderOpen, Play, Send, Trash2, X } from "lucide-react";
-import { STORAGE_TYPE_ID, filePath, formatDay, statusLabel, typeLabel } from "@/lib/format";
+import { filePath, formatDay, programForFile, statusLabel, typeLabel } from "@/lib/format";
 import { can, type AccessKey } from "@/lib/access";
 import { listDir, openDefault, openInApp, readImageFile, type DirEntry } from "@/lib/fs";
 import { fileGlyph } from "@/lib/library";
@@ -54,6 +54,7 @@ function DrawerBody({ projectId }: { projectId: string }) {
   if (!type || !vault) return null;
   const openFile = project.workingFile;
   const openPath = openFile ? filePath(vault, project, openFile) : "";
+  const program = openFile ? programForFile(openFile, settings) : null;
   const comments = project.comments ?? [];
 
   async function copy(path: string) {
@@ -70,8 +71,8 @@ function DrawerBody({ projectId }: { projectId: string }) {
       setModal({ kind: "working", projectId: project!.id });
       return;
     }
-    void openInApp(settings.appPaths[type!.appId], openPath).then((result) => {
-      pushToast(result.ok ? `Открыто в ${typeLabel(type)}` : result.error ?? "Не удалось открыть");
+    void openInApp(settings.appPaths[program?.id ?? type!.appId], openPath).then((result) => {
+      pushToast(result.ok ? `Открыто в ${program?.label ?? typeLabel(type)}` : result.error ?? "Не удалось открыть");
     });
   }
 
@@ -111,7 +112,7 @@ function DrawerBody({ projectId }: { projectId: string }) {
           </div>
           <p className="path mt-3 text-muted">{openPath || "Рабочий файл не выбран"}</p>
           <div className="mt-3 flex flex-wrap gap-1">
-            <IconButton label={openFile && type.id !== STORAGE_TYPE_ID ? `Открыть в ${typeLabel(type)}` : "Выбрать рабочий файл"} onClick={openApp}>
+            <IconButton label={openFile && program ? `Открыть в ${program.label}` : "Выбрать рабочий файл"} onClick={openApp}>
               <Play className="size-5" />
             </IconButton>
             {openFile && (

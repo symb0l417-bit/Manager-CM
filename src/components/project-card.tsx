@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { ArrowUpRight, Check, PackageOpen } from "lucide-react";
 import { cn } from "@/lib/cn";
-import { detectWorkingFile, formatSmart, statusClass, statusLabel, toneBg, typeLabel, workingCandidates } from "@/lib/format";
+import { detectWorkingFile, formatSmart, statusClass, statusLabel, toneBg, typeLabel, workExtensions, workingCandidates } from "@/lib/format";
 import { coverSrc } from "@/lib/remote";
 import { useStudio } from "@/lib/store";
 import type { Project } from "@/lib/types";
@@ -24,8 +24,9 @@ export function ProjectCard({ project }: { project: Project }) {
     .map((id) => people.find((person) => person.id === id))
     .filter((person) => person !== undefined);
   const latest = project.versions[0];
-  const candidates = workingCandidates(project.files);
-  const working = project.workingFile ?? detectWorkingFile(project.files);
+  const extensions = workExtensions(useStudio((state) => state.settings));
+  const candidates = workingCandidates(project.files, extensions);
+  const working = project.workingFile ?? detectWorkingFile(project.files, extensions);
 
   async function take(file?: File) {
     if (!file) return;
