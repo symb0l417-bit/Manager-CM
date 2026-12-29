@@ -186,7 +186,14 @@ export type StudioState = Data & {
   setCover: (id: string, cover: string | null, source: Project["coverSource"], quiet?: boolean) => void;
   addComment: (id: string, text: string) => void;
   deleteComment: (projectId: string, commentId: string) => void;
-  sendMessage: (toId: string, text: string, projectId?: string, attachments?: ChatMessage["attachments"]) => void;
+  sendMessage: (
+    toId: string,
+    text: string,
+    projectId?: string,
+    attachments?: ChatMessage["attachments"],
+    replyTo?: string,
+  ) => void;
+  editMessage: (id: string, text: string) => void;
   addVersion: (id: string, note: string) => void;
   archiveProjects: (ids: string[]) => void;
   deleteVersion: (projectId: string, versionId: string) => void;
@@ -611,10 +618,14 @@ export const useStudio = create<StudioState>()(
         }));
       },
 
-      sendMessage: (toId, text, projectId, attachments) => {
+      sendMessage: (toId, text, projectId, attachments, replyTo) => {
         const user = actorOf(get());
         const body = text.trim();
         const files = attachments ?? [];
+        if (!get().settings.chatPath?.trim()) {
+          get().pushToast("Папка чата не задана");
+          return;
+        }
         if (!user || !toId || toId === user.id || (!body && !projectId && files.length === 0)) return;
         const message: ChatMessage = {
           id: uid(),
@@ -623,9 +634,23 @@ export const useStudio = create<StudioState>()(
           text: body,
           projectId: projectId || null,
           createdAt: new Date().toISOString(),
+          replyTo: replyTo || null,
           attachments: files,
         };
         set((state) => ({ messages: [...state.messages, message] }));
+      },
+
+      editMessage: (id, text) => {
+        const user = actorOf(get());
+        const body = text.trim();
+        if (!user || !body) return;
+        set((state) => ({
+          messages: state.messages.map((item) =>
+            item.id === id && (item.fromId === user.id || user.role === "admin")
+              ? { ...item, text: body, editedAt: new Date().toISOString() }
+              : item,
+          ),
+        }));
       },
 
       addVersion: (id, note) => {

@@ -583,17 +583,28 @@ function applyOp(op, user) {
   let value = op.value && typeof op.value === "object" ? { ...op.value, id } : { id };
   if (op.bucket === "projects") value = withoutEmbeddedCovers([value])[0];
   if (op.bucket === "messages") {
+    if (!String(db.settings?.chatPath || "").trim()) return null;
+    const prev = db.messages.find((item) => item && item.id === id);
     const attachments = cleanAttachments(value.attachments);
-    value = {
-      id,
-      fromId: user.id,
-      toId: String(value.toId || ""),
-      text: String(value.text || "").slice(0, 2000),
-      projectId: value.projectId ? String(value.projectId) : null,
-      createdAt: String(value.createdAt || new Date().toISOString()),
-      attachments,
-    };
-    if (!value.toId || value.toId === user.id || (!value.text && !value.projectId && attachments.length === 0)) return null;
+    if (prev) {
+      if (prev.fromId !== user.id && user.role !== "admin") return null;
+      const text = String(value.text ?? prev.text ?? "").slice(0, 2000);
+      if (!text.trim() && !(prev.attachments || []).length && !prev.projectId) return null;
+      value = { ...prev, id, text, editedAt: new Date().toISOString() };
+    } else {
+      value = {
+        id,
+        fromId: user.id,
+        toId: String(value.toId || ""),
+        text: String(value.text || "").slice(0, 2000),
+        projectId: value.projectId ? String(value.projectId) : null,
+        createdAt: String(value.createdAt || new Date().toISOString()),
+        editedAt: null,
+        replyTo: value.replyTo ? String(value.replyTo) : null,
+        attachments,
+      };
+      if (!value.toId || value.toId === user.id || (!value.text && !value.projectId && attachments.length === 0)) return null;
+    }
   }
   if (op.bucket === "people") {
     const prev = db.people.find((item) => item.id === id);

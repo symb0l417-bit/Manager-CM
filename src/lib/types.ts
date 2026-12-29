@@ -134,6 +134,8 @@ export type ChatMessage = {
   text: string;
   projectId?: string | null;
   createdAt: string;
+  editedAt?: string | null;
+  replyTo?: string | null;
   attachments?: ChatAttachment[];
 };
 

@@ -43,6 +43,8 @@ function DrawerBody({ projectId }: { projectId: string }) {
   const [comment, setComment] = useState("");
   const [share, setShare] = useState(false);
   const [contactId, setContactId] = useState("");
+  const [contactQuery, setContactQuery] = useState("");
+  const [contactOpen, setContactOpen] = useState(false);
   const [shareText, setShareText] = useState("");
   if (!project || !user) return null;
   const type = types.find((item) => item.id === project.typeId);
@@ -133,7 +135,16 @@ function DrawerBody({ projectId }: { projectId: string }) {
             <IconButton label="Переместить" onClick={() => setModal({ kind: "move", ids: [project.id] })}>
               <FolderInput className="size-5" />
             </IconButton>
-            <IconButton label="Отправить в чат" onClick={() => setShare(true)}>
+            <IconButton
+              label="Отправить в чат"
+              onClick={() => {
+                if (!settings.chatPath?.trim()) {
+                  pushToast("Папка чата не задана");
+                  return;
+                }
+                setShare(true);
+              }}
+            >
               <Send className="size-5" />
             </IconButton>
             <IconButton label="Удалить" className="text-danger" onClick={() => setModal({ kind: "delete", ids: [project.id] })}>
@@ -336,21 +347,42 @@ function DrawerBody({ projectId }: { projectId: string }) {
                 Закрыть
               </button>
             </div>
-            <div className="max-h-52 space-y-1 overflow-y-auto">
-              {people
-                .filter((person) => person.id !== user.id)
-                .map((person) => (
-                  <button
-                    key={person.id}
-                    type="button"
-                    onClick={() => setContactId(person.id)}
-                    className={`block w-full rounded-2xl px-3 py-2 text-left text-sm ${
-                      contactId === person.id ? "bg-black/80 text-white" : "bg-surface-2"
-                    }`}
-                  >
-                    {person.name}
-                  </button>
-                ))}
+            <div className="relative">
+              <input
+                className={fieldClass}
+                value={contactOpen ? contactQuery : people.find((person) => person.id === contactId)?.name ?? contactQuery}
+                placeholder="Имя"
+                onFocus={() => {
+                  setContactOpen(true);
+                  setContactQuery(people.find((person) => person.id === contactId)?.name ?? "");
+                }}
+                onChange={(event) => {
+                  setContactQuery(event.target.value);
+                  setContactId("");
+                  setContactOpen(true);
+                }}
+              />
+              {contactOpen && (
+                <div className="absolute z-10 mt-1 max-h-48 w-full overflow-y-auto rounded-2xl border border-line bg-surface shadow-soft">
+                  {people
+                    .filter((person) => person.id !== user.id)
+                    .filter((person) => person.name.toLocaleLowerCase("ru").includes(contactQuery.trim().toLocaleLowerCase("ru")))
+                    .map((person) => (
+                      <button
+                        key={person.id}
+                        type="button"
+                        className="block w-full px-3 py-2 text-left text-sm hover:bg-surface-2"
+                        onClick={() => {
+                          setContactId(person.id);
+                          setContactQuery(person.name);
+                          setContactOpen(false);
+                        }}
+                      >
+                        {person.name}
+                      </button>
+                    ))}
+                </div>
+              )}
             </div>
             <textarea
               className={`${fieldClass} mt-3 h-auto min-h-24 py-2`}

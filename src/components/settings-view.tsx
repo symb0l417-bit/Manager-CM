@@ -179,23 +179,53 @@ export function SettingsView() {
             </div>
             <div className="mt-6">
               <h3 className="font-semibold">Файлы</h3>
-              <input
-                className={`${fieldClass} mt-3`}
-                value={settings.filesPath ?? ""}
-                disabled={!admin}
-                placeholder="/mnt/cm/files"
-                onChange={(event) => updateSettings({ filesPath: event.target.value })}
-              />
+              <div className="mt-3 flex gap-2">
+                <input
+                  className={fieldClass}
+                  value={settings.filesPath ?? ""}
+                  disabled={!admin}
+                  placeholder="D:\\CM\\files"
+                  onChange={(event) => updateSettings({ filesPath: event.target.value })}
+                />
+                {admin && (
+                  <Button
+                    variant="soft"
+                    className="shrink-0"
+                    onClick={() => {
+                      void pickRoot().then((picked) => {
+                        if (picked) updateSettings({ filesPath: picked });
+                      });
+                    }}
+                  >
+                    Проводник
+                  </Button>
+                )}
+              </div>
             </div>
             <div className="mt-6">
               <h3 className="font-semibold">Чат</h3>
-              <input
-                className={`${fieldClass} mt-3`}
-                value={settings.chatPath ?? ""}
-                disabled={!admin}
-                placeholder="/mnt/cm/chat"
-                onChange={(event) => updateSettings({ chatPath: event.target.value })}
-              />
+              <div className="mt-3 flex gap-2">
+                <input
+                  className={fieldClass}
+                  value={settings.chatPath ?? ""}
+                  disabled={!admin}
+                  placeholder="D:\\CM\\chat"
+                  onChange={(event) => updateSettings({ chatPath: event.target.value })}
+                />
+                {admin && (
+                  <Button
+                    variant="soft"
+                    className="shrink-0"
+                    onClick={() => {
+                      void pickRoot().then((picked) => {
+                        if (picked) updateSettings({ chatPath: picked });
+                      });
+                    }}
+                  >
+                    Проводник
+                  </Button>
+                )}
+              </div>
             </div>
             <div className="mt-4 flex items-center justify-between gap-3">
               <span className="text-sm">Открывать программу при создании</span>

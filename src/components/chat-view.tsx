@@ -1,28 +1,85 @@
 import { useRef, useState } from "react";
-import { Paperclip, Send, X } from "lucide-react";
-import { formatDay } from "@/lib/format";
+import { format } from "date-fns";
+import { Paperclip, Pencil, Send, X } from "lucide-react";
+import { formatSmart } from "@/lib/format";
 import { chatFileSrc, uploadChatFile } from "@/lib/remote";
 import { useSessionUser, useStudio } from "@/lib/store";
-import type { ChatAttachment } from "@/lib/types";
+import type { ChatAttachment, ChatMessage, Person, Tone } from "@/lib/types";
 import { cn } from "@/lib/cn";
 import { fieldClass } from "@/components/ui";
+
+const TONE: Record<Tone, string> = {
+  sky: "bg-sky-soft text-sky",
+  lilac: "bg-lilac-soft text-lilac",
+  peach: "bg-peach-soft text-peach",
+  mint: "bg-mint-soft text-mint",
+};
+
+function initials(name: string) {
+  return name
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((part) => part[0] ?? "")
+    .join("")
+    .toUpperCase();
+}
+
+function when(iso: string) {
+  const date = new Date(iso);
+  const now = new Date();
+  if (date.toDateString() === now.toDateString()) return format(date, "HH:mm");
+  return formatSmart(iso);
+}
+
+function previewOf(message: ChatMessage | undefined, projects: { id: string; name: string }[]) {
+  if (!message) return "Нет сообщений";
+  if (message.text.trim()) return message.text.replace(/\s+/g, " ");
+  if (message.projectId) return projects.find((item) => item.id === message.projectId)?.name ?? "Проект";
+  if (message.attachments?.length) return message.attachments[0].name;
+  return "Сообщение";
+}
 
 export function ChatView() {
   const user = useSessionUser();
   const people = useStudio((state) => state.people);
   const messages = useStudio((state) => state.messages);
   const projects = useStudio((state) => state.projects);
+  const chatPath = useStudio((state) => state.settings.chatPath);
   const sendMessage = useStudio((state) => state.sendMessage);
+  const editMessage = useStudio((state) => state.editMessage);
   const pushToast = useStudio((state) => state.pushToast);
   const setDetail = useStudio((state) => state.setDetail);
   const [peerId, setPeerId] = useState("");
   const [text, setText] = useState("");
   const [files, setFiles] = useState<File[]>([]);
   const [busy, setBusy] = useState(false);
+  const [reply, setReply] = useState<ChatMessage | null>(null);
+  const [editing, setEditing] = useState<ChatMessage | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   if (!user) return null;
-  const peers = people.filter((person) => person.id !== user.id);
-  const peer = peers.find((person) => person.id === peerId) ?? peers[0];
+  if (!chatPath?.trim()) {
+    return (
+      <div className="grid h-full place-items-center">
+        <p className="text-sm text-muted">Папка чата не задана</p>
+      </div>
+    );
+  }
+  const peers = people
+    .filter((person) => person.id !== user.id)
+    .map((person) => {
+      const last = messages
+        .filter(
+          (item) =>
+            (item.fromId === user.id && item.toId === person.id) || (item.fromId === person.id && item.toId === user.id),
+        )
+        .slice()
+        .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+        .at(-1);
+      return { person, last };
+    })
+    .sort((a, b) => (b.last?.createdAt ?? "").localeCompare(a.last?.createdAt ?? ""));
+  const peer = peers.find((item) => item.person.id === peerId)?.person ?? peers[0]?.person;
   const thread = messages
     .filter(
       (item) =>
@@ -32,66 +89,142 @@ export function ChatView() {
     .slice()
     .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
 
+  function jump(id: string) {
+    document.getElementById(`msg-${id}`)?.scrollIntoView({ block: "center", behavior: "smooth" });
+  }
+
   return (
-    <div className="grid h-full min-h-0 gap-4 overflow-hidden pt-4 lg:grid-cols-[16rem_minmax(0,1fr)]">
+    <div className="grid h-full min-h-0 gap-3 overflow-hidden pt-4 lg:grid-cols-[22rem_minmax(0,1fr)]">
       <aside className="min-h-0 overflow-y-auto rounded-3xl border border-line bg-surface p-2">
-        {peers.length === 0 && <p className="px-2 py-3 text-sm text-muted">Нет собеседников</p>}
-        {peers.map((person) => (
+        {peers.length === 0 && <p className="px-3 py-4 text-sm text-muted">Нет собеседников</p>}
+        {peers.map(({ person, last }) => (
           <button
             key={person.id}
             type="button"
-            onClick={() => setPeerId(person.id)}
+            onClick={() => {
+              setPeerId(person.id);
+              setReply(null);
+              setEditing(null);
+              setText("");
+            }}
             className={cn(
-              "mb-1 w-full rounded-2xl px-3 py-2 text-left",
+              "mb-1 flex w-full items-center gap-3 rounded-2xl px-2 py-2 text-left",
               peer?.id === person.id ? "bg-sky-soft" : "hover:bg-surface-2",
             )}
           >
-            <span className="block truncate font-medium">{person.name}</span>
+            <Avatar person={person} />
+            <span className="min-w-0 flex-1">
+              <span className="flex items-baseline justify-between gap-2">
+                <span className="truncate font-semibold">{person.name}</span>
+                {last && <span className="shrink-0 text-[11px] text-muted">{when(last.createdAt)}</span>}
+              </span>
+              <span className="mt-0.5 block truncate text-sm text-muted">{previewOf(last, projects)}</span>
+            </span>
           </button>
         ))}
       </aside>
-      <section className="flex min-h-0 flex-col rounded-3xl border border-line bg-surface p-4">
+      <section className="flex min-h-0 flex-col overflow-hidden rounded-3xl border border-line bg-surface">
         {peer ? (
           <>
-            <h1 className="font-semibold">{peer.name}</h1>
-            <div className="mt-3 min-h-0 flex-1 space-y-2 overflow-y-auto">
+            <header className="flex items-center gap-3 border-b border-line px-4 py-3">
+              <Avatar person={peer} />
+              <div className="min-w-0">
+                <h1 className="truncate font-semibold">{peer.name}</h1>
+                {peer.title && <p className="truncate text-xs text-muted">{peer.title}</p>}
+              </div>
+            </header>
+            <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-4 py-4">
               {thread.map((item) => {
                 const mine = item.fromId === user.id;
                 const project = item.projectId ? projects.find((entry) => entry.id === item.projectId) : undefined;
+                const quoted = item.replyTo ? thread.find((entry) => entry.id === item.replyTo) : undefined;
                 return (
-                  <div key={item.id} className={cn("max-w-lg rounded-2xl px-3 py-2", mine ? "ml-auto bg-ink text-bg" : "bg-surface-2")}>
-                    {item.text && <p className="text-sm">{item.text}</p>}
-                    {(item.attachments ?? []).map((file) => (
-                      <Attachment key={file.id} file={file} mine={mine} />
-                    ))}
-                    {item.projectId && (
-                      <button
-                        type="button"
-                        className={cn("mt-1 block text-left text-sm font-semibold underline", mine ? "text-bg" : "text-ink")}
-                        onClick={() => project && setDetail(project.id)}
-                        disabled={!project}
-                      >
-                        {project ? project.name : "Проект недоступен"}
-                      </button>
-                    )}
-                    <p className={cn("mt-1 text-xs", mine ? "text-bg/70" : "text-muted")}>{formatDay(item.createdAt)}</p>
+                  <div key={item.id} id={`msg-${item.id}`} className={cn("group flex items-end gap-2", mine ? "justify-end" : "justify-start")}>
+                    {!mine && <Avatar person={peer} small />}
+                    <div className={cn("max-w-[min(32rem,80%)]", mine && "order-first")}>
+                      <div className={cn("rounded-3xl px-3.5 py-2.5", mine ? "rounded-br-lg bg-ink text-bg" : "rounded-bl-lg bg-surface-2")}>
+                        {item.replyTo && (
+                          <button
+                            type="button"
+                            onClick={() => jump(item.replyTo!)}
+                            className={cn(
+                              "mb-2 block w-full truncate rounded-xl border-l-2 px-2 py-1 text-left text-xs",
+                              mine ? "border-bg/70 bg-bg/10" : "border-ink/40 bg-bg/60",
+                            )}
+                          >
+                            {quoted ? previewOf(quoted, projects) : "Сообщение"}
+                          </button>
+                        )}
+                        {item.text && <p className="text-sm whitespace-pre-wrap">{item.text}</p>}
+                        {(item.attachments ?? []).map((file) => (
+                          <Attachment key={file.id} file={file} mine={mine} />
+                        ))}
+                        {item.projectId && (
+                          <button
+                            type="button"
+                            className={cn("mt-1 block text-left text-sm font-semibold underline", mine ? "text-bg" : "text-ink")}
+                            onClick={() => project && setDetail(project.id)}
+                            disabled={!project}
+                          >
+                            {project ? project.name : "Проект недоступен"}
+                          </button>
+                        )}
+                        <p className={cn("mt-1 text-[11px]", mine ? "text-bg/70" : "text-muted")}>
+                          {when(item.createdAt)}
+                          {item.editedAt ? " · изменено" : ""}
+                        </p>
+                      </div>
+                      <div className={cn("mt-1 flex gap-2 px-1 text-xs text-muted opacity-0 transition-opacity group-hover:opacity-100", mine && "justify-end")}>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setReply(item);
+                            setEditing(null);
+                          }}
+                        >
+                          Ответить
+                        </button>
+                        {mine && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditing(item);
+                              setReply(null);
+                              setText(item.text);
+                              setFiles([]);
+                            }}
+                          >
+                            Изменить
+                          </button>
+                        )}
+                      </div>
+                    </div>
                   </div>
                 );
               })}
             </div>
             <form
-              className="mt-3 flex items-end gap-2"
+              className="border-t border-line px-3 py-3"
               onSubmit={(event) => {
                 event.preventDefault();
+                if (editing) {
+                  if (!text.trim()) return;
+                  editMessage(editing.id, text);
+                  setEditing(null);
+                  setText("");
+                  return;
+                }
                 if (!text.trim() && files.length === 0) return;
                 const pending = files;
                 const body = text;
+                const replyId = reply?.id;
                 setBusy(true);
                 void Promise.all(pending.map((file) => uploadChatFile(file)))
                   .then((attachments) => {
-                    sendMessage(peer.id, body, undefined, attachments);
+                    sendMessage(peer.id, body, undefined, attachments, replyId);
                     setText("");
                     setFiles([]);
+                    setReply(null);
                   })
                   .catch((error: unknown) => {
                     pushToast(error instanceof Error ? error.message : "Не удалось отправить файл");
@@ -99,63 +232,98 @@ export function ChatView() {
                   .finally(() => setBusy(false));
               }}
             >
-              <input
-                ref={fileRef}
-                type="file"
-                multiple
-                className="sr-only"
-                onChange={(event) => {
-                  const picked = Array.from(event.target.files ?? []);
-                  event.target.value = "";
-                  if (picked.length) setFiles((current) => [...current, ...picked].slice(0, 8));
-                }}
-              />
-              <button
-                type="button"
-                aria-label="Вложение"
-                className="grid size-11 shrink-0 place-items-center rounded-full border border-line bg-surface-2"
-                onClick={() => fileRef.current?.click()}
-              >
-                <Paperclip className="size-4" strokeWidth={1.75} />
-              </button>
-              <div className="min-w-0 flex-1">
-                {files.length > 0 && (
-                  <div className="mb-2 flex flex-wrap gap-1">
-                    {files.map((file, index) => (
-                      <button
-                        key={`${file.name}-${index}`}
-                        type="button"
-                        className="flex max-w-full items-center gap-1 rounded-full bg-surface-2 px-2 py-1 text-xs"
-                        onClick={() => setFiles((current) => current.filter((_, item) => item !== index))}
-                      >
-                        <span className="truncate">{file.name}</span>
-                        <X className="size-3 shrink-0" />
-                      </button>
-                    ))}
-                  </div>
-                )}
+              {(reply || editing) && (
+                <div className="mb-2 flex items-center gap-2 rounded-2xl bg-surface-2 px-3 py-2 text-sm">
+                  {editing ? <Pencil className="size-3.5 shrink-0" /> : null}
+                  <span className="min-w-0 flex-1 truncate">{editing ? "Редактирование" : previewOf(reply ?? undefined, projects)}</span>
+                  <button
+                    type="button"
+                    aria-label="Отмена"
+                    onClick={() => {
+                      setReply(null);
+                      setEditing(null);
+                      if (editing) setText("");
+                    }}
+                  >
+                    <X className="size-4" />
+                  </button>
+                </div>
+              )}
+              <div className="flex items-end gap-2">
                 <input
-                  className={fieldClass}
-                  value={text}
-                  placeholder="Сообщение"
-                  onChange={(event) => setText(event.target.value)}
+                  ref={fileRef}
+                  type="file"
+                  multiple
+                  className="sr-only"
+                  onChange={(event) => {
+                    const picked = Array.from(event.target.files ?? []);
+                    event.target.value = "";
+                    if (picked.length) setFiles((current) => [...current, ...picked].slice(0, 8));
+                  }}
                 />
+                <button
+                  type="button"
+                  aria-label="Вложение"
+                  disabled={Boolean(editing)}
+                  className="grid size-11 shrink-0 place-items-center rounded-full bg-surface-2 disabled:opacity-40"
+                  onClick={() => fileRef.current?.click()}
+                >
+                  <Paperclip className="size-4" strokeWidth={1.75} />
+                </button>
+                <div className="min-w-0 flex-1">
+                  {files.length > 0 && (
+                    <div className="mb-2 flex flex-wrap gap-1">
+                      {files.map((file, index) => (
+                        <button
+                          key={`${file.name}-${index}`}
+                          type="button"
+                          className="flex max-w-full items-center gap-1 rounded-full bg-surface-2 px-2 py-1 text-xs"
+                          onClick={() => setFiles((current) => current.filter((_, item) => item !== index))}
+                        >
+                          <span className="truncate">{file.name}</span>
+                          <X className="size-3 shrink-0" />
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  <input
+                    className={fieldClass}
+                    value={text}
+                    placeholder={editing ? "Новый текст" : "Сообщение"}
+                    onChange={(event) => setText(event.target.value)}
+                  />
+                </div>
+                <button
+                  type="submit"
+                  aria-label="Отправить"
+                  disabled={busy || (!text.trim() && files.length === 0)}
+                  className="grid size-11 shrink-0 place-items-center rounded-full bg-ink text-bg disabled:opacity-40"
+                >
+                  <Send className="size-4" strokeWidth={1.75} />
+                </button>
               </div>
-              <button
-                type="submit"
-                aria-label="Отправить"
-                disabled={busy || (!text.trim() && files.length === 0)}
-                className="grid size-11 shrink-0 place-items-center rounded-full bg-ink text-bg disabled:opacity-40"
-              >
-                <Send className="size-4" strokeWidth={1.75} />
-              </button>
             </form>
           </>
         ) : (
-          <p className="text-sm text-muted">Нет собеседников</p>
+          <p className="m-auto text-sm text-muted">Нет собеседников</p>
         )}
       </section>
     </div>
+  );
+}
+
+function Avatar({ person, small }: { person: Person; small?: boolean }) {
+  return (
+    <span
+      className={cn(
+        "grid shrink-0 place-items-center rounded-full font-semibold",
+        small ? "size-8 text-[10px]" : "size-11 text-sm",
+        TONE[person.tone] ?? TONE.sky,
+      )}
+      title={person.name}
+    >
+      {initials(person.name)}
+    </span>
   );
 }
 
