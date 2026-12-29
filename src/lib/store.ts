@@ -335,6 +335,7 @@ export const useStudio = create<StudioState>()(
         synced = { people: [], vaults: [], types: [], projects: [], messages: [] };
         syncedSettings = "";
         syncedCatalog = "[]";
+        syncedPasswords = new Map();
         set({
           sessionUserId: null,
           serverDown: false,
@@ -1294,6 +1295,7 @@ export const useStudio = create<StudioState>()(
           accent: state.settings.accent,
           customAccent: state.settings.customAccent,
           appPaths: state.settings.appPaths,
+          archivePath: state.settings.archivePath,
         },
       }),
       merge: (persisted, current) => {
@@ -1335,8 +1337,13 @@ let synced: Record<"people" | "vaults" | "types" | "projects" | "messages", Arra
   messages: [],
 };
 
+let syncedPasswords = new Map<string, string>();
 let syncedSettings = "";
 let syncedCatalog = "[]";
+
+function rememberPassword(id: string, password: string | undefined) {
+  if (password) syncedPasswords.set(id, password);
+}
 
 function sharedSlice(settings: StudioState["settings"]) {
   const { appPaths, theme, accent, customAccent, ...rest } = settings;
@@ -1397,8 +1404,14 @@ function diffBucket(bucket: Exclude<SyncOp["bucket"], "settings">, current: Arra
     seen.add(item.id);
     const next = wireItem(bucket, item);
     const prev = previous.find((entry) => entry.id === item.id);
-    if (!prev || JSON.stringify(prev) !== JSON.stringify(next)) {
-      ops.push({ kind: "put", bucket, id: item.id, value: next });
+    const person = bucket === "people" ? (item as { id: string; password?: string }) : null;
+    const changed =
+      !prev ||
+      JSON.stringify(prev) !== JSON.stringify(next) ||
+      (person ? (syncedPasswords.get(person.id) || "") !== (person.password || "") : false);
+    if (changed) {
+      const value = person?.password ? { ...next, password: person.password } : next;
+      ops.push({ kind: "put", bucket, id: item.id, value });
     }
   }
   for (const item of previous) {
@@ -1454,12 +1467,17 @@ function applySyncedOp(op: SyncOp) {
   const list = synced[op.bucket];
   if (op.kind === "del") {
     synced[op.bucket] = list.filter((item) => item.id !== op.id);
+    if (op.bucket === "people") syncedPasswords.delete(op.id);
     return;
   }
   const value = (op.value ?? { id: op.id }) as { id: string };
   const index = list.findIndex((item) => item.id === op.id);
   if (index >= 0) list[index] = value;
   else list.push(value);
+  if (op.bucket === "people") {
+    const person = useStudio.getState().people.find((item) => item.id === op.id);
+    rememberPassword(op.id, person?.password);
+  }
 }
 
 function applyRemoteOp(op: SyncOp) {
@@ -1480,10 +1498,17 @@ function applyRemoteOp(op: SyncOp) {
     if (op.kind === "del") return { [bucket]: list.filter((item) => item.id !== op.id) };
     const incoming = (op.value ?? { id: op.id }) as (typeof list)[number];
     const previous = list.find((item) => item.id === op.id);
-    const value =
-      bucket === "projects"
-        ? mergeRemoteProjects([incoming as StudioState["projects"][number]], previous ? [previous as StudioState["projects"][number]] : [])[0]
-        : incoming;
+    let value = incoming;
+    if (bucket === "projects") {
+      value = mergeRemoteProjects(
+        [incoming as StudioState["projects"][number]],
+        previous ? [previous as StudioState["projects"][number]] : [],
+      )[0];
+    } else if (bucket === "people") {
+      const prevPerson = previous as StudioState["people"][number] | undefined;
+      const nextPerson = incoming as StudioState["people"][number];
+      value = { ...nextPerson, password: prevPerson?.password || nextPerson.password || "" };
+    }
     const index = list.findIndex((item) => item.id === op.id);
     const next = index >= 0 ? list.map((item, itemIndex) => (itemIndex === index ? value : item)) : [...list, value];
     return { [bucket]: next };
@@ -1507,7 +1532,12 @@ function applyServerSnapshot(remoteState: {
   const remoteProjects = remoteState.projects as StudioState["projects"];
   const deadVaults = new Set(local.deletedIds?.vaults ?? []);
   const deadProjects = new Set(local.deletedIds?.projects ?? []);
-  const people = remotePeople.map((item) => wireItem("people", item) as StudioState["people"][number]);
+  const people = remotePeople.map((item) => {
+    const wired = wireItem("people", item) as StudioState["people"][number];
+    const password = local.people.find((person) => person.id === wired.id)?.password || wired.password || "";
+    rememberPassword(wired.id, password);
+    return { ...wired, password };
+  });
   const vaults = remoteVaults.filter((item) => !deadVaults.has(item.id));
   const types = withStorageType(remoteTypes, local.settings.folderPattern);
   const projects = remoteProjects

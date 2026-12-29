@@ -47,6 +47,7 @@ export function Desk() {
   const transfer = useStudio((state) => state.transfer);
   const pushToast = useStudio((state) => state.pushToast);
   const [updateTo, setUpdateTo] = useState("");
+  const [updateHidden, setUpdateHidden] = useState("");
   const [localVersion, setLocalVersion] = useState(APP_VERSION);
 
   useEffect(() => {
@@ -166,22 +167,6 @@ export function Desk() {
           key={view}
           className={`anim-view min-h-0 flex-1 px-4 md:px-6 ${view === "files" || view === "chat" ? "overflow-hidden pb-4" : "overflow-y-auto pb-24 md:pb-28"}`}
         >
-          {updateTo && (
-            <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-3xl bg-ink px-4 py-3 text-bg">
-              <p className="text-sm">Доступна версия {updateTo}. Сейчас установлена {localVersion}.</p>
-              <button
-                type="button"
-                className="rounded-full bg-bg px-4 py-2 text-sm font-semibold text-ink"
-                onClick={() => {
-                  void installUpdate(updateFileUrl(), getToken()).then((result) => {
-                    if (!result.ok) pushToast(result.error ?? "Не удалось установить");
-                  });
-                }}
-              >
-                Установить и перезапустить
-              </button>
-            </div>
-          )}
           {view === "home" && <HomeView />}
           {view === "projects" && <ProjectsView />}
           {view === "files" && <FilesView />}
@@ -248,6 +233,31 @@ export function Desk() {
       )}
       <ProjectDrawer />
       <Modals />
+      {updateTo && updateHidden !== updateTo && (
+        <div className="z-modal fixed inset-0 grid place-items-center p-4">
+          <button type="button" aria-label="Позже" className="scrim absolute inset-0" onClick={() => setUpdateHidden(updateTo)} />
+          <div className="relative w-full max-w-sm rounded-3xl bg-surface p-5 text-ink shadow-soft">
+            <h2 className="text-lg font-semibold">Версия {updateTo}</h2>
+            <p className="mt-2 text-sm text-muted">Сейчас установлена {localVersion}</p>
+            <div className="mt-4 flex justify-end gap-2">
+              <button type="button" className="rounded-full px-4 py-2 text-sm" onClick={() => setUpdateHidden(updateTo)}>
+                Позже
+              </button>
+              <button
+                type="button"
+                className="rounded-full bg-ink px-4 py-2 text-sm font-semibold text-bg"
+                onClick={() => {
+                  void installUpdate(updateFileUrl(), getToken()).then((result) => {
+                    if (!result.ok) pushToast(result.error ?? "Не удалось установить");
+                  });
+                }}
+              >
+                Установить
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
       {transfer && (
         <div className="z-modal fixed inset-0 grid place-items-center bg-ink/45 px-4">
           <div className="w-full max-w-sm rounded-3xl bg-surface p-6 text-ink shadow-soft">

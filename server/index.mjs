@@ -555,9 +555,12 @@ function applyOp(op, user) {
       accent: previous.accent,
       customAccent: previous.customAccent,
     };
-    if (typeof op.value.archivePath === "string") next.archivePath = op.value.archivePath.trim();
-    if (typeof op.value.filesPath === "string") next.filesPath = op.value.filesPath.trim();
-    if (typeof op.value.chatPath === "string") next.chatPath = op.value.chatPath.trim();
+    if (typeof op.value.archivePath === "string" && op.value.archivePath.trim()) next.archivePath = op.value.archivePath.trim();
+    else next.archivePath = previous.archivePath || "";
+    if (typeof op.value.filesPath === "string" && op.value.filesPath.trim()) next.filesPath = op.value.filesPath.trim();
+    else if (previous.filesPath) next.filesPath = previous.filesPath;
+    if (typeof op.value.chatPath === "string" && op.value.chatPath.trim()) next.chatPath = op.value.chatPath.trim();
+    else if (previous.chatPath) next.chatPath = previous.chatPath;
     if (Array.isArray(op.value.tagCatalog)) next.tagCatalog = cleanTagList(op.value.tagCatalog);
     if (Array.isArray(op.value.coverRules)) next.coverRules = op.value.coverRules;
     if (Array.isArray(op.value.extraPrograms)) next.extraPrograms = op.value.extraPrograms;
@@ -608,7 +611,18 @@ function applyOp(op, user) {
   }
   if (op.bucket === "people") {
     const prev = db.people.find((item) => item.id === id);
-    value.password = value.password || prev?.password || "admin";
+    if (user.role !== "admin" && prev?.id !== user.id) return null;
+    const nextPassword = String(value.password || prev?.password || "");
+    if (!prev && nextPassword.length < 4) return null;
+    if (!nextPassword) return null;
+    value.email = String(value.email || prev?.email || "").trim().toLowerCase();
+    value.password = nextPassword;
+    if (user.role !== "admin" && prev) {
+      value.name = prev.name;
+      value.role = prev.role;
+      value.title = prev.title;
+      value.tone = prev.tone;
+    }
   }
   const index = db[op.bucket].findIndex((item) => item && item.id === id);
   if (index >= 0) db[op.bucket][index] = value;

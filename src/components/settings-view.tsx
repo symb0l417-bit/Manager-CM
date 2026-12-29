@@ -40,7 +40,7 @@ export function SettingsView() {
   const [busy, setBusy] = useState(false);
   const [checking, setChecking] = useState(false);
   const [installed, setInstalled] = useState(APP_VERSION);
-  const [remoteUpdate, setRemoteUpdate] = useState<{ version: string; size: number } | null>(null);
+  const [remoteUpdate, setRemoteUpdate] = useState<{ version: string; size: number } | null | undefined>(undefined);
   const user = useSessionUser();
   const [section, setSection] = useState<(typeof SECTIONS)[number]["id"]>("theme");
   useEffect(() => {
@@ -540,12 +540,15 @@ export function SettingsView() {
           <div>
             <h2 className="font-semibold">Обновление</h2>
             <p className="mt-3 text-sm">Установлена {installed}</p>
-            {remoteUpdate?.version ? (
-              <p className="mt-1 text-sm font-semibold">
-                На сервере {remoteUpdate.version}
-                {remoteUpdate.size ? `, ${Math.max(1, Math.round(remoteUpdate.size / 1024 / 1024))} МБ` : ""}
-              </p>
-            ) : null}
+            <p className="mt-1 text-sm font-semibold">
+              {remoteUpdate === undefined
+                ? "Проверяю сервер…"
+                : remoteUpdate === null
+                  ? "Сервер не ответил"
+                  : remoteUpdate.version
+                    ? `На сервере ${remoteUpdate.version}${remoteUpdate.size ? `, ${Math.max(1, Math.round(remoteUpdate.size / 1024 / 1024))} МБ` : ""}`
+                    : "На сервере нет обновления"}
+            </p>
             {admin ? (
               <form
                 className="mt-4 grid gap-3"
