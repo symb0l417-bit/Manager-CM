@@ -37,15 +37,15 @@ export function DateRangeFilter() {
   }
 
   return (
-    <div className="relative shrink-0">
+    <div className="shrink-0">
       <button type="button" className={selectClass} onClick={() => setOpen((value) => !value)}>
         {label}
       </button>
       {open && (
-        <>
-          <button type="button" aria-label="Закрыть календарь" className="fixed inset-0 z-20 cursor-default" onClick={() => setOpen(false)} />
-          <div className="absolute top-12 left-0 z-30 w-72 rounded-3xl border border-line bg-surface p-3 shadow-soft">
-            <div className="mb-2 flex items-center justify-between">
+        <div className="z-modal fixed inset-0 grid place-items-center p-4">
+          <button type="button" aria-label="Закрыть календарь" className="scrim absolute inset-0" onClick={() => setOpen(false)} />
+          <div className="relative w-80 rounded-3xl border border-line bg-surface p-4 shadow-soft">
+            <div className="mb-3 flex items-center justify-between">
               <button type="button" className="rounded-full px-2 py-1 text-sm" onClick={() => setCursor((value) => new Date(value.getFullYear(), value.getMonth() - 1, 1))}>
                 ‹
               </button>
@@ -69,7 +69,7 @@ export function DateRangeFilter() {
                     key={key}
                     type="button"
                     onClick={() => pick(key)}
-                    className={`h-8 rounded-lg text-sm ${selected ? "bg-ink text-bg" : "hover:bg-surface-2"} ${inMonth ? "" : "text-muted"}`}
+                    className={`h-9 rounded-lg text-sm ${selected ? "bg-black/80 text-white" : "hover:bg-surface-2"} ${inMonth ? "" : "text-muted"}`}
                   >
                     {day.getDate()}
                   </button>
@@ -78,7 +78,7 @@ export function DateRangeFilter() {
             </div>
             <button
               type="button"
-              className="mt-2 h-8 w-full rounded-full text-sm text-muted"
+              className="mt-3 h-9 w-full rounded-full text-sm text-muted"
               onClick={() => {
                 setFilter("dateFrom", "");
                 setFilter("dateTo", "");
@@ -89,7 +89,7 @@ export function DateRangeFilter() {
               Сбросить
             </button>
           </div>
-        </>
+        </div>
       )}
     </div>
   );

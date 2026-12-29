@@ -52,13 +52,18 @@ function filesRoot() {
   return storagePathOf(db.settings?.filesPath) || dir;
 }
 
-function chatFileAt(files, chat) {
-  if (chat) return path.join(chat, "messages.json");
-  return path.join(files || dir, "chat", "messages.json");
+function chatBundle(files, chat) {
+  if (chat) return { message: path.join(chat, "messages.json"), files: path.join(chat, "files") };
+  const root = files || dir;
+  return { message: path.join(root, "chat", "messages.json"), files: path.join(root, "chat-files") };
 }
 
 function chatFile() {
-  return chatFileAt(storagePathOf(db.settings?.filesPath), storagePathOf(db.settings?.chatPath));
+  return chatBundle(storagePathOf(db.settings?.filesPath), storagePathOf(db.settings?.chatPath)).message;
+}
+
+function chatFilesDir() {
+  return chatBundle(storagePathOf(db.settings?.filesPath), storagePathOf(db.settings?.chatPath)).files;
 }
 
 async function readJsonFile(file) {
@@ -121,7 +126,8 @@ async function relocateStorage(prevFiles, prevChat) {
     await moveAside(path.join(oldFiles, "covers"), path.join(nextFiles, "covers"));
     await moveAside(path.join(oldFiles, "updates"), path.join(nextFiles, "updates"));
   }
-  await moveAside(chatFileAt(prevFiles, prevChat), chatFile());
+  await moveAside(chatBundle(prevFiles, prevChat).message, chatFile());
+  await moveAside(chatBundle(prevFiles, prevChat).files, chatFilesDir());
 }
 
 async function readFirst(paths) {
@@ -316,6 +322,65 @@ const server = createServer(async (req, res) => {
 
     if (!user) return send(res, 401, { error: "Нужен вход" });
 
+    if (req.method === "POST" && url.pathname === "/api/chat-files") {
+      let rawName = "file";
+      try {
+        rawName = decodeURIComponent(String(req.headers["x-file-name"] || "file"));
+      } catch {
+        rawName = "file";
+      }
+      const name = rawName.replace(/[\\/:*?"<>|]/g, "_").slice(0, 120) || "file";
+      const mime = String(req.headers["content-type"] || "application/octet-stream").split(";")[0].slice(0, 80);
+      const chunks = [];
+      let size = 0;
+      for await (const chunk of req) {
+        size += chunk.length;
+        if (size > 32 * 1024 * 1024) return send(res, 413, { error: "Файл больше 32 МБ" });
+        chunks.push(chunk);
+      }
+      if (!size) return send(res, 400, { error: "Пустой файл" });
+      const id = randomBytes(12).toString("hex");
+      const ext = path.extname(name).toLowerCase().replace(/[^.a-z0-9]/g, "").slice(0, 8);
+      const stored = `${id}${ext}`;
+      const folder = chatFilesDir();
+      await mkdir(folder, { recursive: true });
+      await writeFile(path.join(folder, stored), Buffer.concat(chunks));
+      return send(res, 200, { id: stored, name, mime, size, path: `/api/chat-files/${stored}` });
+    }
+
+    if (req.method === "GET" && url.pathname.startsWith("/api/chat-files/")) {
+      const stored = path.basename(url.pathname);
+      if (!/^[a-f0-9]{8,}(\.[a-z0-9]+)?$/i.test(stored)) return send(res, 404, { error: "Файл не найден" });
+      const data = await readFirst([
+        path.join(chatFilesDir(), stored),
+        path.join(dir, "chat-files", stored),
+        path.join(filesRoot(), "chat-files", stored),
+      ]);
+      if (!data) return send(res, 404, { error: "Файл не найден" });
+      const ext = path.extname(stored).toLowerCase();
+      const image = [".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"].includes(ext);
+      const types = {
+        ".png": "image/png",
+        ".jpg": "image/jpeg",
+        ".jpeg": "image/jpeg",
+        ".gif": "image/gif",
+        ".webp": "image/webp",
+        ".bmp": "image/bmp",
+        ".pdf": "application/pdf",
+        ".txt": "text/plain",
+      };
+      const downloadName = String(url.searchParams.get("name") || stored).replace(/[\r\n"]/g, "");
+      res.writeHead(200, {
+        "content-type": types[ext] || "application/octet-stream",
+        "content-length": data.length,
+        "content-disposition": `${image ? "inline" : "attachment"}; filename*=UTF-8''${encodeURIComponent(downloadName)}`,
+        "access-control-allow-origin": "*",
+        "cache-control": "private, max-age=3600",
+      });
+      res.end(data);
+      return;
+    }
+
     if (req.method === "POST" && url.pathname === "/api/covers") {
       const body = await readJson(req);
       const id = String(body.projectId || "").replace(/[^\w-]/g, "");
@@ -444,6 +509,25 @@ function cleanTagList(list) {
   return out;
 }
 
+function cleanAttachments(list) {
+  if (!Array.isArray(list)) return [];
+  const out = [];
+  for (const item of list) {
+    if (!item || typeof item !== "object") continue;
+    const file = String(item.path || "");
+    if (!/^\/api\/chat-files\/[a-z0-9]+(?:\.[a-z0-9]+)?$/i.test(file)) continue;
+    out.push({
+      id: String(item.id || path.basename(file)).slice(0, 80),
+      name: String(item.name || "файл").slice(0, 120),
+      path: file,
+      mime: String(item.mime || "").slice(0, 80),
+      size: Number(item.size) || 0,
+    });
+    if (out.length >= 8) break;
+  }
+  return out;
+}
+
 function applyOp(op, user) {
   if (op?.bucket === "settings") {
     if (!op.value || typeof op.value !== "object") return null;
@@ -499,12 +583,17 @@ function applyOp(op, user) {
   let value = op.value && typeof op.value === "object" ? { ...op.value, id } : { id };
   if (op.bucket === "projects") value = withoutEmbeddedCovers([value])[0];
   if (op.bucket === "messages") {
-    value.fromId = user.id;
-    value.toId = String(value.toId || "");
-    value.text = String(value.text || "").slice(0, 2000);
-    value.projectId = value.projectId ? String(value.projectId) : null;
-    value.createdAt = String(value.createdAt || new Date().toISOString());
-    if (!value.toId || value.toId === user.id || (!value.text && !value.projectId)) return null;
+    const attachments = cleanAttachments(value.attachments);
+    value = {
+      id,
+      fromId: user.id,
+      toId: String(value.toId || ""),
+      text: String(value.text || "").slice(0, 2000),
+      projectId: value.projectId ? String(value.projectId) : null,
+      createdAt: String(value.createdAt || new Date().toISOString()),
+      attachments,
+    };
+    if (!value.toId || value.toId === user.id || (!value.text && !value.projectId && attachments.length === 0)) return null;
   }
   if (op.bucket === "people") {
     const prev = db.people.find((item) => item.id === id);

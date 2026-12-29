@@ -119,6 +119,14 @@ export type Settings = {
   tagCatalog?: string[];
 };
 
+export type ChatAttachment = {
+  id: string;
+  name: string;
+  path: string;
+  mime: string;
+  size: number;
+};
+
 export type ChatMessage = {
   id: string;
   fromId: string;
@@ -126,6 +134,7 @@ export type ChatMessage = {
   text: string;
   projectId?: string | null;
   createdAt: string;
+  attachments?: ChatAttachment[];
 };
 
 export type Filters = {

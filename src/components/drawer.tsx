@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Archive, ArchiveRestore, Copy, FileSymlink, FolderInput, FolderOpen, Play, Trash2, X } from "lucide-react";
+import { Archive, ArchiveRestore, Copy, FileSymlink, FolderInput, FolderOpen, Play, Send, Trash2, X } from "lucide-react";
 import { STORAGE_TYPE_ID, filePath, formatDay, statusLabel, typeLabel } from "@/lib/format";
 import { listDir, openDefault, openInApp, readImageFile, type DirEntry } from "@/lib/fs";
 import { fileGlyph } from "@/lib/library";
@@ -35,11 +35,15 @@ function DrawerBody({ projectId }: { projectId: string }) {
   const restoreProjects = useStudio((state) => state.restoreProjects);
   const addComment = useStudio((state) => state.addComment);
   const deleteComment = useStudio((state) => state.deleteComment);
+  const sendMessage = useStudio((state) => state.sendMessage);
   const saveType = useStudio((state) => state.saveType);
   const pushToast = useStudio((state) => state.pushToast);
   const user = useSessionUser();
   const [note, setNote] = useState("");
   const [comment, setComment] = useState("");
+  const [share, setShare] = useState(false);
+  const [contactId, setContactId] = useState("");
+  const [shareText, setShareText] = useState("");
   if (!project || !user) return null;
   const type = types.find((item) => item.id === project.typeId);
   const vault = vaults.find((item) => item.id === project.vaultId);
@@ -128,6 +132,9 @@ function DrawerBody({ projectId }: { projectId: string }) {
             )}
             <IconButton label="Переместить" onClick={() => setModal({ kind: "move", ids: [project.id] })}>
               <FolderInput className="size-5" />
+            </IconButton>
+            <IconButton label="Отправить в чат" onClick={() => setShare(true)}>
+              <Send className="size-5" />
             </IconButton>
             <IconButton label="Удалить" className="text-danger" onClick={() => setModal({ kind: "delete", ids: [project.id] })}>
               <Trash2 className="size-5" />
@@ -309,6 +316,54 @@ function DrawerBody({ projectId }: { projectId: string }) {
           <ProjectGallery vault={vault} project={project} />
         </div>
       </aside>
+      {share && (
+        <div className="z-modal fixed inset-0 grid place-items-center p-4">
+          <button type="button" aria-label="Закрыть" className="scrim absolute inset-0" onClick={() => setShare(false)} />
+          <form
+            className="relative w-full max-w-md rounded-3xl bg-surface p-4"
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (!contactId) return;
+              sendMessage(contactId, shareText, project.id);
+              setShare(false);
+              setShareText("");
+              pushToast("Отправлено в чат");
+            }}
+          >
+            <div className="mb-3 flex items-center justify-between gap-3">
+              <h3 className="font-semibold">Отправить</h3>
+              <button type="button" className="text-sm text-muted" onClick={() => setShare(false)}>
+                Закрыть
+              </button>
+            </div>
+            <div className="max-h-52 space-y-1 overflow-y-auto">
+              {people
+                .filter((person) => person.id !== user.id)
+                .map((person) => (
+                  <button
+                    key={person.id}
+                    type="button"
+                    onClick={() => setContactId(person.id)}
+                    className={`block w-full rounded-2xl px-3 py-2 text-left text-sm ${
+                      contactId === person.id ? "bg-black/80 text-white" : "bg-surface-2"
+                    }`}
+                  >
+                    {person.name}
+                  </button>
+                ))}
+            </div>
+            <textarea
+              className={`${fieldClass} mt-3 h-auto min-h-24 py-2`}
+              value={shareText}
+              placeholder="Сообщение"
+              onChange={(event) => setShareText(event.target.value)}
+            />
+            <Button type="submit" className="mt-3" disabled={!contactId}>
+              Отправить
+            </Button>
+          </form>
+        </div>
+      )}
     </div>
   );
 }

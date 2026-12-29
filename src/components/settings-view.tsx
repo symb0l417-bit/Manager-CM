@@ -356,90 +356,102 @@ export function SettingsView() {
             <h2 className="font-semibold">Шаблоны холста Photoshop</h2>
             <div className="mt-4 grid gap-3">
               {(settings.canvasPresets ?? []).map((preset) => (
-                <div key={preset.id} className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    className={`h-11 rounded-full px-3 text-sm ${
-                      settings.canvasPresetId === preset.id ? "bg-ink text-bg" : "bg-surface-2"
-                    }`}
-                    onClick={() => admin && updateSettings({ canvasPresetId: preset.id })}
-                  >
-                    Основной
-                  </button>
-                  <input
-                    className={`${fieldClass} min-w-32 flex-1`}
-                    value={preset.name}
-                    disabled={!admin}
-                    onChange={(event) =>
-                      updateSettings({
-                        canvasPresets: settings.canvasPresets.map((item) =>
-                          item.id === preset.id ? { ...item, name: event.target.value } : item,
-                        ),
-                      })
-                    }
-                  />
-                  <input
-                    aria-label="Ширина"
-                    className={`${fieldClass} w-24`}
-                    type="number"
-                    min={1}
-                    value={preset.width}
-                    disabled={!admin}
-                    onChange={(event) =>
-                      updateSettings({
-                        canvasPresets: settings.canvasPresets.map((item) =>
-                          item.id === preset.id ? { ...item, width: Number(event.target.value) || 1 } : item,
-                        ),
-                      })
-                    }
-                  />
-                  <input
-                    aria-label="Высота"
-                    className={`${fieldClass} w-24`}
-                    type="number"
-                    min={1}
-                    value={preset.height}
-                    disabled={!admin}
-                    onChange={(event) =>
-                      updateSettings({
-                        canvasPresets: settings.canvasPresets.map((item) =>
-                          item.id === preset.id ? { ...item, height: Number(event.target.value) || 1 } : item,
-                        ),
-                      })
-                    }
-                  />
-                  <input
-                    aria-label="Пикселей на дюйм"
-                    className={`${fieldClass} w-24`}
-                    type="number"
-                    min={1}
-                    value={preset.dpi ?? 72}
-                    disabled={!admin}
-                    onChange={(event) =>
-                      updateSettings({
-                        canvasPresets: settings.canvasPresets.map((item) =>
-                          item.id === preset.id ? { ...item, dpi: Number(event.target.value) || 72 } : item,
-                        ),
-                      })
-                    }
-                  />
-                  <span className="text-xs text-muted">пикс/дюйм</span>
-                  {admin && (
-                    <Button
-                      variant="danger"
-                      size="sm"
-                      onClick={() => {
-                        const next = settings.canvasPresets.filter((item) => item.id !== preset.id);
-                        updateSettings({
-                          canvasPresets: next,
-                          canvasPresetId:
-                            settings.canvasPresetId === preset.id ? next[0]?.id ?? "" : settings.canvasPresetId,
-                        });
-                      }}
+                <div key={preset.id} className="grid gap-2">
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      className={`h-11 shrink-0 rounded-full px-3 text-sm ${
+                        settings.canvasPresetId === preset.id ? "bg-ink text-bg" : "bg-surface-2"
+                      }`}
+                      onClick={() => admin && updateSettings({ canvasPresetId: preset.id })}
                     >
-                      Удалить
-                    </Button>
-                  )}
+                      Основной
+                    </button>
+                    <input
+                      className={`${fieldClass} min-w-0 flex-1`}
+                      value={preset.name}
+                      disabled={!admin}
+                      onChange={(event) =>
+                        updateSettings({
+                          canvasPresets: settings.canvasPresets.map((item) =>
+                            item.id === preset.id ? { ...item, name: event.target.value } : item,
+                          ),
+                        })
+                      }
+                    />
+                    {admin && (
+                      <Button
+                        variant="danger"
+                        size="sm"
+                        onClick={() => {
+                          const next = settings.canvasPresets.filter((item) => item.id !== preset.id);
+                          updateSettings({
+                            canvasPresets: next,
+                            canvasPresetId:
+                              settings.canvasPresetId === preset.id ? next[0]?.id ?? "" : settings.canvasPresetId,
+                          });
+                        }}
+                      >
+                        Удалить
+                      </Button>
+                    )}
+                  </div>
+                  <div className="flex flex-nowrap items-center gap-3">
+                    <label className="flex items-center gap-2 text-sm">
+                      <span className="shrink-0">Ширина</span>
+                      <input
+                        aria-label="Ширина"
+                        className={`${fieldClass} w-24`}
+                        type="number"
+                        min={1}
+                        value={preset.width}
+                        disabled={!admin}
+                        onChange={(event) =>
+                          updateSettings({
+                            canvasPresets: settings.canvasPresets.map((item) =>
+                              item.id === preset.id ? { ...item, width: Number(event.target.value) || 1 } : item,
+                            ),
+                          })
+                        }
+                      />
+                    </label>
+                    <label className="flex items-center gap-2 text-sm">
+                      <span className="shrink-0">Высота</span>
+                      <input
+                        aria-label="Высота"
+                        className={`${fieldClass} w-24`}
+                        type="number"
+                        min={1}
+                        value={preset.height}
+                        disabled={!admin}
+                        onChange={(event) =>
+                          updateSettings({
+                            canvasPresets: settings.canvasPresets.map((item) =>
+                              item.id === preset.id ? { ...item, height: Number(event.target.value) || 1 } : item,
+                            ),
+                          })
+                        }
+                      />
+                    </label>
+                    <label className="flex items-center gap-2 text-sm">
+                      <span className="shrink-0">Разрешение</span>
+                      <input
+                        aria-label="Разрешение"
+                        className={`${fieldClass} w-24`}
+                        type="number"
+                        min={1}
+                        value={preset.dpi ?? 72}
+                        disabled={!admin}
+                        onChange={(event) =>
+                          updateSettings({
+                            canvasPresets: settings.canvasPresets.map((item) =>
+                              item.id === preset.id ? { ...item, dpi: Number(event.target.value) || 72 } : item,
+                            ),
+                          })
+                        }
+                      />
+                    </label>
+                  </div>
                 </div>
               ))}
               {admin && (
@@ -641,8 +653,9 @@ function IconSettings({
         </form>
       )}
       {pickExt && (
-        <div className="fixed inset-0 z-50 grid place-items-center bg-ink/40 p-4" onClick={() => setPickExt(null)}>
-          <div className="max-h-[80vh] w-full max-w-3xl overflow-y-auto rounded-3xl bg-surface p-4" onClick={(event) => event.stopPropagation()}>
+        <div className="z-modal fixed inset-0 grid place-items-center p-4" onClick={() => setPickExt(null)}>
+          <button type="button" aria-label="Закрыть" className="scrim absolute inset-0" />
+          <div className="relative max-h-[80vh] w-full max-w-3xl overflow-y-auto rounded-3xl bg-surface p-4" onClick={(event) => event.stopPropagation()}>
             <div className="mb-3 flex items-center justify-between gap-3">
               <h3 className="font-semibold">.{pickExt}</h3>
               <button type="button" className="text-sm text-muted" onClick={() => setPickExt(null)}>Закрыть</button>
@@ -650,7 +663,7 @@ function IconSettings({
             <div className="grid grid-cols-8 gap-2">
               <button
                 type="button"
-                className={`grid aspect-square place-items-center rounded-xl text-sm ${!assigned[pickExt] ? "bg-ink text-bg" : "bg-surface-2"}`}
+                className={`grid aspect-square place-items-center rounded-xl text-sm ${!assigned[pickExt] ? "bg-black/80 text-white" : "bg-surface-2"}`}
                 onClick={() => {
                   updateSettings({ fileIcons: { ...assigned, [pickExt]: "" } });
                   setPickExt(null);
@@ -663,7 +676,7 @@ function IconSettings({
                   key={icon.id}
                   type="button"
                   title={icon.name}
-                  className={`grid aspect-square place-items-center rounded-xl ${assigned[pickExt] === icon.id ? "bg-ink text-bg" : "bg-surface-2"}`}
+                  className={`grid aspect-square place-items-center rounded-xl ${assigned[pickExt] === icon.id ? "bg-black/80 text-white" : "bg-surface-2"}`}
                   onClick={() => {
                     updateSettings({ fileIcons: { ...assigned, [pickExt]: icon.id } });
                     setPickExt(null);

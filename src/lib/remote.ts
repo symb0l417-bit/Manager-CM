@@ -155,6 +155,36 @@ export function updateFileUrl() {
   return `${base}/api/update/file${token ? `?token=${encodeURIComponent(token)}` : ""}`;
 }
 
+export function chatFileSrc(filePath: string, name?: string) {
+  const src = coverSrc(filePath);
+  if (!name) return src;
+  return `${src}${src.includes("?") ? "&" : "?"}name=${encodeURIComponent(name)}`;
+}
+
+export async function uploadChatFile(file: File) {
+  const base = getServerUrl();
+  const token = getToken();
+  if (!base) throw new Error("Адрес сервера не задан");
+  const response = await fetch(`${base}/api/chat-files`, {
+    method: "POST",
+    headers: {
+      authorization: token ? `Bearer ${token}` : "",
+      "content-type": file.type || "application/octet-stream",
+      "x-file-name": encodeURIComponent(file.name),
+    },
+    body: file,
+  });
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(body.error || "Не удалось отправить файл");
+  return {
+    id: String(body.id || ""),
+    name: String(body.name || file.name),
+    path: String(body.path || ""),
+    mime: String(body.mime || file.type || ""),
+    size: Number(body.size) || file.size,
+  };
+}
+
 export async function uploadUpdate(file: File, version: string) {
   const base = getServerUrl();
   const token = getToken();

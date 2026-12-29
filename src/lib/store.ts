@@ -186,7 +186,7 @@ export type StudioState = Data & {
   setCover: (id: string, cover: string | null, source: Project["coverSource"], quiet?: boolean) => void;
   addComment: (id: string, text: string) => void;
   deleteComment: (projectId: string, commentId: string) => void;
-  sendMessage: (toId: string, text: string, projectId?: string) => void;
+  sendMessage: (toId: string, text: string, projectId?: string, attachments?: ChatMessage["attachments"]) => void;
   addVersion: (id: string, note: string) => void;
   archiveProjects: (ids: string[]) => void;
   deleteVersion: (projectId: string, versionId: string) => void;
@@ -611,10 +611,11 @@ export const useStudio = create<StudioState>()(
         }));
       },
 
-      sendMessage: (toId, text, projectId) => {
+      sendMessage: (toId, text, projectId, attachments) => {
         const user = actorOf(get());
         const body = text.trim();
-        if (!user || !toId || toId === user.id || (!body && !projectId)) return;
+        const files = attachments ?? [];
+        if (!user || !toId || toId === user.id || (!body && !projectId && files.length === 0)) return;
         const message: ChatMessage = {
           id: uid(),
           fromId: user.id,
@@ -622,6 +623,7 @@ export const useStudio = create<StudioState>()(
           text: body,
           projectId: projectId || null,
           createdAt: new Date().toISOString(),
+          attachments: files,
         };
         set((state) => ({ messages: [...state.messages, message] }));
       },

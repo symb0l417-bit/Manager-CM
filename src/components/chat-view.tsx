@@ -1,8 +1,11 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
+import { Paperclip, Send, X } from "lucide-react";
 import { formatDay } from "@/lib/format";
+import { chatFileSrc, uploadChatFile } from "@/lib/remote";
 import { useSessionUser, useStudio } from "@/lib/store";
+import type { ChatAttachment } from "@/lib/types";
 import { cn } from "@/lib/cn";
-import { Button, fieldClass } from "@/components/ui";
+import { fieldClass } from "@/components/ui";
 
 export function ChatView() {
   const user = useSessionUser();
@@ -10,10 +13,13 @@ export function ChatView() {
   const messages = useStudio((state) => state.messages);
   const projects = useStudio((state) => state.projects);
   const sendMessage = useStudio((state) => state.sendMessage);
+  const pushToast = useStudio((state) => state.pushToast);
   const setDetail = useStudio((state) => state.setDetail);
   const [peerId, setPeerId] = useState("");
   const [text, setText] = useState("");
-  const [projectId, setProjectId] = useState("");
+  const [files, setFiles] = useState<File[]>([]);
+  const [busy, setBusy] = useState(false);
+  const fileRef = useRef<HTMLInputElement>(null);
   if (!user) return null;
   const peers = people.filter((person) => person.id !== user.id);
   const peer = peers.find((person) => person.id === peerId) ?? peers[0];
@@ -55,10 +61,13 @@ export function ChatView() {
                 return (
                   <div key={item.id} className={cn("max-w-lg rounded-2xl px-3 py-2", mine ? "ml-auto bg-ink text-bg" : "bg-surface-2")}>
                     {item.text && <p className="text-sm">{item.text}</p>}
+                    {(item.attachments ?? []).map((file) => (
+                      <Attachment key={file.id} file={file} mine={mine} />
+                    ))}
                     {item.projectId && (
                       <button
                         type="button"
-                        className={cn("mt-1 text-left text-sm font-semibold underline", mine ? "text-bg" : "text-ink")}
+                        className={cn("mt-1 block text-left text-sm font-semibold underline", mine ? "text-bg" : "text-ink")}
                         onClick={() => project && setDetail(project.id)}
                         disabled={!project}
                       >
@@ -71,26 +80,75 @@ export function ChatView() {
               })}
             </div>
             <form
-              className="mt-3 flex flex-wrap gap-2"
+              className="mt-3 flex items-end gap-2"
               onSubmit={(event) => {
                 event.preventDefault();
-                sendMessage(peer.id, text, projectId || undefined);
-                setText("");
-                setProjectId("");
+                if (!text.trim() && files.length === 0) return;
+                const pending = files;
+                const body = text;
+                setBusy(true);
+                void Promise.all(pending.map((file) => uploadChatFile(file)))
+                  .then((attachments) => {
+                    sendMessage(peer.id, body, undefined, attachments);
+                    setText("");
+                    setFiles([]);
+                  })
+                  .catch((error: unknown) => {
+                    pushToast(error instanceof Error ? error.message : "Не удалось отправить файл");
+                  })
+                  .finally(() => setBusy(false));
               }}
             >
-              <input className={`${fieldClass} min-w-40 flex-1`} value={text} placeholder="Сообщение" onChange={(event) => setText(event.target.value)} />
-              <select className={`${fieldClass} w-48 shrink-0`} value={projectId} onChange={(event) => setProjectId(event.target.value)}>
-                <option value="">Без проекта</option>
-                {projects.map((project) => (
-                  <option key={project.id} value={project.id}>
-                    {project.name}
-                  </option>
-                ))}
-              </select>
-              <Button type="submit" className="shrink-0" disabled={!text.trim() && !projectId}>
-                Отправить
-              </Button>
+              <input
+                ref={fileRef}
+                type="file"
+                multiple
+                className="sr-only"
+                onChange={(event) => {
+                  const picked = Array.from(event.target.files ?? []);
+                  event.target.value = "";
+                  if (picked.length) setFiles((current) => [...current, ...picked].slice(0, 8));
+                }}
+              />
+              <button
+                type="button"
+                aria-label="Вложение"
+                className="grid size-11 shrink-0 place-items-center rounded-full border border-line bg-surface-2"
+                onClick={() => fileRef.current?.click()}
+              >
+                <Paperclip className="size-4" strokeWidth={1.75} />
+              </button>
+              <div className="min-w-0 flex-1">
+                {files.length > 0 && (
+                  <div className="mb-2 flex flex-wrap gap-1">
+                    {files.map((file, index) => (
+                      <button
+                        key={`${file.name}-${index}`}
+                        type="button"
+                        className="flex max-w-full items-center gap-1 rounded-full bg-surface-2 px-2 py-1 text-xs"
+                        onClick={() => setFiles((current) => current.filter((_, item) => item !== index))}
+                      >
+                        <span className="truncate">{file.name}</span>
+                        <X className="size-3 shrink-0" />
+                      </button>
+                    ))}
+                  </div>
+                )}
+                <input
+                  className={fieldClass}
+                  value={text}
+                  placeholder="Сообщение"
+                  onChange={(event) => setText(event.target.value)}
+                />
+              </div>
+              <button
+                type="submit"
+                aria-label="Отправить"
+                disabled={busy || (!text.trim() && files.length === 0)}
+                className="grid size-11 shrink-0 place-items-center rounded-full bg-ink text-bg disabled:opacity-40"
+              >
+                <Send className="size-4" strokeWidth={1.75} />
+              </button>
             </form>
           </>
         ) : (
@@ -98,5 +156,17 @@ export function ChatView() {
         )}
       </section>
     </div>
+  );
+}
+
+function Attachment({ file, mine }: { file: ChatAttachment; mine: boolean }) {
+  const src = chatFileSrc(file.path, file.name);
+  if (file.mime.startsWith("image/")) {
+    return <img src={src} alt={file.name} className="mt-2 max-h-48 rounded-xl object-cover" />;
+  }
+  return (
+    <a href={src} download={file.name} className={cn("mt-1 block truncate text-sm underline", mine ? "text-bg" : "text-ink")}>
+      {file.name}
+    </a>
   );
 }
