@@ -1,5 +1,6 @@
 import { Moon, Plus, Search, Sun } from "lucide-react";
 import { canSeeVault, filtersActive, statusLabel } from "@/lib/format";
+import { can } from "@/lib/access";
 import { useSessionUser, useStudio, useVisibleProjects } from "@/lib/store";
 import type { Status } from "@/lib/types";
 import { Button, selectClass } from "@/components/ui";
@@ -29,10 +30,11 @@ export function Topbar() {
   const setModal = useStudio((state) => state.setModal);
   const setView = useStudio((state) => state.setView);
   const theme = useStudio((state) => state.settings.theme);
+  const roles = useStudio((state) => state.settings.roles);
   const toggleTheme = useStudio((state) => state.toggleTheme);
   const user = useSessionUser();
   const showFilters = view === "home" || view === "projects";
-  const visibleVaults = user ? vaults.filter((vault) => canSeeVault(user, vault)) : [];
+  const visibleVaults = user ? vaults.filter((vault) => canSeeVault(user, vault, roles)) : [];
 
   return (
     <header className="min-w-0 border-b border-line px-4 py-3 md:px-6">
@@ -69,11 +71,13 @@ export function Topbar() {
             <Moon className="size-4" strokeWidth={1.75} />
           )}
         </button>
+        {user && can(user, roles, "project.create") && (
         <Button onClick={() => setModal({ kind: "create" })}>
           <Plus className="size-4" strokeWidth={1.75} />
           <span className="hidden sm:inline">Новый проект</span>
           <span className="sm:hidden">Новый</span>
         </Button>
+        )}
       </div>
       {showFilters && (
         <div className="mt-2 flex flex-nowrap gap-2 overflow-x-auto pb-1">

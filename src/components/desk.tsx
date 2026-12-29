@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useState } from "react";
 import { applyAccent, statusLabel } from "@/lib/format";
+import { can, type AccessKey } from "@/lib/access";
 import { fitCover } from "@/lib/media";
 import { appVersion, installUpdate } from "@/lib/fs";
 import { fetchUpdateInfo, getServerUrl, getToken, updateFileUrl, uploadCover } from "@/lib/remote";
@@ -33,6 +34,8 @@ export function Desk() {
   const customAccent = useStudio((state) => state.settings.customAccent);
   const view = useStudio((state) => state.view);
   const user = useSessionUser();
+  const roles = useStudio((state) => state.settings.roles);
+  const setView = useStudio((state) => state.setView);
   const people = useStudio((state) => state.people);
   const selectedIds = useStudio((state) => state.selectedIds);
   const setModal = useStudio((state) => state.setModal);
@@ -120,7 +123,10 @@ export function Desk() {
   useEffect(() => {
     if (!user) return;
     document.title = `Менеджер ЦМ — ${TITLES[view]}`;
-  }, [view, user]);
+    if (can(user, roles, `tab.${view}` as AccessKey)) return;
+    const fallback = (Object.keys(TITLES) as Array<keyof typeof TITLES>).find((id) => can(user, roles, `tab.${id}` as AccessKey));
+    if (fallback) setView(fallback);
+  }, [view, user, roles, setView]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -184,6 +190,7 @@ export function Desk() {
               aria-label="Статус выбранных"
               className="h-9 rounded-full bg-white/15 px-3 text-sm"
               defaultValue=""
+              disabled={!can(user, roles, "project.edit")}
               onChange={(event) => {
                 const status = event.target.value as Status;
                 if (!status) return;
@@ -202,6 +209,7 @@ export function Desk() {
               aria-label="Исполнитель выбранных"
               className="h-9 max-w-40 rounded-full bg-white/15 px-3 text-sm"
               defaultValue=""
+              disabled={!can(user, roles, "project.edit")}
               onChange={(event) => {
                 const assigneeId = event.target.value;
                 if (!assigneeId) return;
@@ -216,15 +224,21 @@ export function Desk() {
                 </option>
               ))}
             </select>
-            <button type="button" className="rounded-full px-3 py-2 text-sm" onClick={() => setModal({ kind: "move", ids: selectedIds })}>
-              Переместить
-            </button>
-            <button type="button" className="rounded-full px-3 py-2 text-sm" onClick={() => archiveProjects(selectedIds)}>
-              В архив
-            </button>
-            <button type="button" className="rounded-full px-3 py-2 text-sm" onClick={() => setModal({ kind: "delete", ids: selectedIds })}>
-              Удалить
-            </button>
+            {can(user, roles, "project.move") && (
+              <button type="button" className="rounded-full px-3 py-2 text-sm" onClick={() => setModal({ kind: "move", ids: selectedIds })}>
+                Переместить
+              </button>
+            )}
+            {can(user, roles, "project.archive") && (
+              <button type="button" className="rounded-full px-3 py-2 text-sm" onClick={() => archiveProjects(selectedIds)}>
+                В архив
+              </button>
+            )}
+            {can(user, roles, "project.delete") && (
+              <button type="button" className="rounded-full px-3 py-2 text-sm" onClick={() => setModal({ kind: "delete", ids: selectedIds })}>
+                Удалить
+              </button>
+            )}
             <button type="button" className="rounded-full px-3 py-2 text-sm" onClick={() => setSelecting(false)}>
               Отмена
             </button>

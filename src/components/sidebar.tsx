@@ -10,6 +10,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { cn } from "@/lib/cn";
+import { can, type AccessKey } from "@/lib/access";
 import { roleLabel } from "@/lib/format";
 import { useSessionUser, useStudio } from "@/lib/store";
 import type { ViewId } from "@/lib/types";
@@ -29,15 +30,17 @@ export function Sidebar() {
   const setView = useStudio((state) => state.setView);
   const logout = useStudio((state) => state.logout);
   const user = useSessionUser();
+  const roles = useStudio((state) => state.settings.roles);
   const [open, setOpen] = useState(false);
   if (!user) return null;
+  const items = NAV.filter((item) => can(user, roles, `tab.${item.id}` as AccessKey));
 
   return (
     <aside className="hidden w-24 shrink-0 flex-col items-center border-r border-line bg-surface py-4 md:flex">
       <Mark />
       <span className="mt-2 text-xs font-semibold">Менеджер ЦМ</span>
       <nav className="mt-6 flex w-full flex-1 flex-col items-center gap-1 overflow-y-auto px-2">
-        {NAV.map((item) => {
+        {items.map((item) => {
           const Icon = item.icon;
           const active = view === item.id;
           return (
@@ -76,7 +79,7 @@ export function Sidebar() {
         {open && (
           <div className="absolute bottom-0 left-14 z-30 w-56 rounded-2xl border border-line bg-surface p-3 shadow-soft">
             <p className="font-semibold">{user.name}</p>
-            <p className="text-sm text-muted">{roleLabel(user.role)}</p>
+            <p className="text-sm text-muted">{roleLabel(user.role, roles)}</p>
             <button
               type="button"
               className="mt-3 flex h-10 w-full items-center gap-2 rounded-xl px-2 text-sm hover:bg-surface-2"
@@ -95,9 +98,13 @@ export function Sidebar() {
 export function MobileNav() {
   const view = useStudio((state) => state.view);
   const setView = useStudio((state) => state.setView);
+  const user = useSessionUser();
+  const roles = useStudio((state) => state.settings.roles);
+  if (!user) return null;
+  const items = NAV.filter((item) => can(user, roles, `tab.${item.id}` as AccessKey));
   return (
     <nav className="fixed inset-x-0 bottom-0 z-30 flex border-t border-line bg-surface md:hidden">
-      {NAV.map((item) => {
+      {items.map((item) => {
         const Icon = item.icon;
         const active = view === item.id;
         return (

@@ -1,7 +1,7 @@
 import { createReadStream } from "node:fs";
 import { createServer } from "node:http";
 import { randomBytes } from "node:crypto";
-import { mkdir, readFile, rename, rm, stat, writeFile, copyFile, cp } from "node:fs/promises";
+import { mkdir, readFile, readdir, rename, rm, stat, writeFile, copyFile, cp } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -295,6 +295,21 @@ const server = createServer(async (req, res) => {
       return;
     }
 
+    if (req.method === "GET" && url.pathname.startsWith("/api/templates/")) {
+      if (!user) return send(res, 401, { error: "Нужен вход" });
+      const name = path.basename(url.pathname);
+      if (!/^[\w-]+\.[a-z0-9]+$/i.test(name)) return send(res, 404, { error: "Образец не найден" });
+      const data = await readFirst([path.join(filesRoot(), "templates", name), path.join(dir, "templates", name)]);
+      if (!data) return send(res, 404, { error: "Образец не найден" });
+      res.writeHead(200, {
+        "content-type": "application/octet-stream",
+        "content-length": data.length,
+        "access-control-allow-origin": "*",
+      });
+      res.end(data);
+      return;
+    }
+
     if (req.method === "GET" && url.pathname === "/api/update/file") {
       if (!user) return send(res, 401, { error: "Нужен вход" });
       const file = path.join(filesRoot(), "updates", "ManagerCM.exe");
@@ -416,7 +431,7 @@ const server = createServer(async (req, res) => {
     }
 
     if (req.method === "POST" && url.pathname === "/api/update") {
-      if (user.role !== "admin") return send(res, 403, { error: "Только администратор" });
+      if (!allows(user, "update.upload")) return send(res, 403, { error: "Нет права загружать обновление" });
       const version = String(req.headers["x-app-version"] || "").trim();
       if (!version) return send(res, 400, { error: "Нет версии" });
       const chunks = [];
@@ -434,6 +449,36 @@ const server = createServer(async (req, res) => {
       return send(res, 200, meta);
     }
 
+    if (req.method === "POST" && url.pathname === "/api/templates") {
+      if (!allows(user, "type.edit")) return send(res, 403, { error: "Нет права менять типы" });
+      const id = String(req.headers["x-type-id"] || "").replace(/[^\w-]/g, "").slice(0, 80);
+      if (!id) return send(res, 400, { error: "Нет типа" });
+      let rawName = "file";
+      try {
+        rawName = decodeURIComponent(String(req.headers["x-file-name"] || "file"));
+      } catch {
+        rawName = "file";
+      }
+      const ext = path.extname(rawName).toLowerCase().replace(/[^.a-z0-9]/g, "").slice(0, 8) || ".bin";
+      const chunks = [];
+      let size = 0;
+      for await (const chunk of req) {
+        size += chunk.length;
+        if (size > 200 * 1024 * 1024) return send(res, 413, { error: "Образец больше 200 МБ" });
+        chunks.push(chunk);
+      }
+      if (!size) return send(res, 400, { error: "Пустой файл" });
+      const folder = path.join(filesRoot(), "templates");
+      await mkdir(folder, { recursive: true });
+      const stored = `${id}${ext}`;
+      const names = await readdir(folder).catch(() => []);
+      for (const name of names) {
+        if (name.startsWith(`${id}.`) && name !== stored) await rm(path.join(folder, name), { force: true });
+      }
+      await writeFile(path.join(folder, stored), Buffer.concat(chunks));
+      return send(res, 200, { path: `/api/templates/${stored}` });
+    }
+
     if (req.method === "GET" && url.pathname === "/api/state") {
       return send(res, 200, publicState());
     }
@@ -445,7 +490,7 @@ const server = createServer(async (req, res) => {
         const prev = db.people.find((item) => item.id === person.id);
         return { ...person, password: person.password || prev?.password || "admin" };
       });
-      if (user.role === "admin") {
+      if (allows(user, "settings.edit")) {
         db.vaults = body.vaults ?? db.vaults;
         db.types = body.types ?? db.types;
         db.settings = body.settings ?? db.settings;
@@ -528,32 +573,83 @@ function cleanAttachments(list) {
   return out;
 }
 
+const USER_ACCESS = [
+  "tab.home",
+  "tab.projects",
+  "tab.files",
+  "tab.chat",
+  "tab.storage",
+  "tab.settings",
+  "project.create",
+  "project.edit",
+  "project.archive",
+  "comment.write",
+  "chat.send",
+];
+
+function allows(tokenUser, key) {
+  if (!tokenUser) return false;
+  const person = (db.people || []).find((item) => item && item.id === tokenUser.id) || tokenUser;
+  if (person.role === "admin") return true;
+  const roles = Array.isArray(db.settings?.roles) ? db.settings.roles : [];
+  const custom = roles.find((item) => item && item.id === person.role);
+  const list = Array.isArray(custom?.access) ? custom.access : person.role === "user" ? USER_ACCESS : [];
+  return list.includes(key);
+}
+
+function cleanRoles(list) {
+  if (!Array.isArray(list)) return [];
+  const keys = new Set([
+    "tab.home", "tab.projects", "tab.files", "tab.chat", "tab.storage", "tab.settings",
+    "project.create", "project.edit", "project.delete", "project.archive", "project.move",
+    "comment.write", "comment.delete", "chat.send", "vault.edit", "type.edit", "user.edit",
+    "settings.edit", "update.upload",
+  ]);
+  const out = [];
+  for (const item of list) {
+    if (!item || typeof item !== "object") continue;
+    const id = String(item.id || "").replace(/[^\w.-]/g, "").slice(0, 40);
+    if (!id || id === "admin") continue;
+    const name = String(item.name || id).trim().slice(0, 40);
+    const access = [...new Set((Array.isArray(item.access) ? item.access : []).map(String).filter((key) => keys.has(key)))];
+    out.push({ id, name, access });
+    if (out.length >= 40) break;
+  }
+  return out;
+}
+
 function applyOp(op, user) {
   if (op?.bucket === "settings") {
     if (!op.value || typeof op.value !== "object") return null;
     const previous = db.settings || {};
-    if (user.role !== "admin") {
-      if (!Array.isArray(op.value.tagCatalog)) return null;
-      db.settings = {
-        ...previous,
-        tagCatalog: cleanTagList([...(previous.tagCatalog || []), ...op.value.tagCatalog]),
-        appPaths: previous.appPaths,
-        theme: previous.theme,
-        accent: previous.accent,
-        customAccent: previous.customAccent,
-        archivePath: previous.archivePath,
-        filesPath: previous.filesPath,
-        chatPath: previous.chatPath,
-      };
+    const keepLocal = {
+      appPaths: previous.appPaths,
+      theme: previous.theme,
+      accent: previous.accent,
+      customAccent: previous.customAccent,
+    };
+    if (!allows(user, "settings.edit")) {
+      const next = { ...previous, ...keepLocal };
+      let changed = false;
+      if (Array.isArray(op.value.tagCatalog)) {
+        next.tagCatalog = cleanTagList([...(previous.tagCatalog || []), ...op.value.tagCatalog]);
+        changed = true;
+      }
+      if (allows(user, "user.edit") && Array.isArray(op.value.roles)) {
+        next.roles = cleanRoles(op.value.roles);
+        changed = true;
+      }
+      if (!changed) return null;
+      next.archivePath = previous.archivePath || "";
+      next.filesPath = previous.filesPath || "";
+      next.chatPath = previous.chatPath || "";
+      db.settings = next;
       return { kind: "put", bucket: "settings", id: "settings", value: sharedSettings(db.settings) };
     }
     const next = {
       ...previous,
       ...op.value,
-      appPaths: previous.appPaths,
-      theme: previous.theme,
-      accent: previous.accent,
-      customAccent: previous.customAccent,
+      ...keepLocal,
     };
     if (typeof op.value.archivePath === "string" && op.value.archivePath.trim()) next.archivePath = op.value.archivePath.trim();
     else next.archivePath = previous.archivePath || "";
@@ -566,14 +662,26 @@ function applyOp(op, user) {
     if (Array.isArray(op.value.extraPrograms)) next.extraPrograms = op.value.extraPrograms;
     if (Array.isArray(op.value.icons)) next.icons = op.value.icons;
     if (op.value.fileIcons && typeof op.value.fileIcons === "object") next.fileIcons = op.value.fileIcons;
+    if (Array.isArray(op.value.roles)) next.roles = cleanRoles(op.value.roles);
     db.settings = next;
     return { kind: "put", bucket: "settings", id: "settings", value: sharedSettings(db.settings) };
   }
   const buckets = ["people", "vaults", "types", "projects", "messages"];
   if (!op || !buckets.includes(op.bucket) || (op.kind !== "put" && op.kind !== "del")) return null;
-  if (op.bucket === "types" && user.role !== "admin") return null;
+  if (op.bucket === "types" && !allows(user, "type.edit")) return null;
+  if (op.bucket === "vaults" && !allows(user, "vault.edit")) return null;
+  if (op.bucket === "messages" && !allows(user, "chat.send")) return null;
   const id = String(op.id || "");
   if (!id) return null;
+  if (op.bucket === "projects") {
+    const prevProject = (db.projects || []).find((item) => item && item.id === id);
+    const allowed = op.kind === "del"
+      ? allows(user, "project.delete")
+      : prevProject
+        ? allows(user, "project.edit") || allows(user, "project.archive") || allows(user, "project.move") || allows(user, "comment.write") || allows(user, "comment.delete")
+        : allows(user, "project.create");
+    if (!allowed) return null;
+  }
   if (!Array.isArray(db[op.bucket])) db[op.bucket] = [];
   if (op.kind === "del") {
     if (op.bucket === "messages") {
@@ -611,13 +719,13 @@ function applyOp(op, user) {
   }
   if (op.bucket === "people") {
     const prev = db.people.find((item) => item.id === id);
-    if (user.role !== "admin" && prev?.id !== user.id) return null;
+    if (!allows(user, "user.edit") && prev?.id !== user.id) return null;
     const nextPassword = String(value.password || prev?.password || "");
     if (!prev && nextPassword.length < 4) return null;
     if (!nextPassword) return null;
     value.email = String(value.email || prev?.email || "").trim().toLowerCase();
     value.password = nextPassword;
-    if (user.role !== "admin" && prev) {
+    if (!allows(user, "user.edit") && prev) {
       value.name = prev.name;
       value.role = prev.role;
       value.title = prev.title;

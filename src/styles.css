@@ -245,8 +245,9 @@ button:active:not(:disabled),
 }
 
 .crop-ring {
-  border: 2px solid #fffdf8;
-  box-shadow: 0 0 0 9999px rgb(30 27 24 / 0.38);
+  box-shadow:
+    inset 0 0 0 2px #fffdf8,
+    0 0 0 9999px rgb(30 27 24 / 0.45);
 }
 
 .folder-body {

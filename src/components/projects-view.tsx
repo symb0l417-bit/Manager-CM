@@ -2,7 +2,8 @@ import { useState } from "react";
 import { LayoutGrid, List } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { formatSmart, statusClass, statusLabel, typeLabel } from "@/lib/format";
-import { useStudio, useVisibleProjects } from "@/lib/store";
+import { can } from "@/lib/access";
+import { useSessionUser, useStudio, useVisibleProjects } from "@/lib/store";
 import { coverSrc } from "@/lib/remote";
 import { AvatarStack, Button, EmptyState, Mountains } from "@/components/ui";
 import { ProjectCard } from "@/components/project-card";
@@ -14,6 +15,8 @@ export function ProjectsView() {
   const setDetail = useStudio((state) => state.setDetail);
   const clearFilters = useStudio((state) => state.clearFilters);
   const setModal = useStudio((state) => state.setModal);
+  const user = useSessionUser();
+  const roles = useStudio((state) => state.settings.roles);
   const [layout, setLayout] = useState<"grid" | "list">("list");
 
   return (
@@ -61,7 +64,7 @@ export function ProjectsView() {
               <Button variant="soft" onClick={clearFilters}>
                 Сбросить
               </Button>
-              <Button onClick={() => setModal({ kind: "create" })}>Новый проект</Button>
+              {user && can(user, roles, "project.create") && <Button onClick={() => setModal({ kind: "create" })}>Новый проект</Button>}
             </div>
           }
         />

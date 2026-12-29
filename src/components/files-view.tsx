@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { ChevronLeft, ChevronRight, Folder, LayoutGrid, List, Rows3 } from "lucide-react";
-import { filePath } from "@/lib/format";
+import { filePath, canSeeVault } from "@/lib/format";
 import { listDir, openDefault, readImageFile, type DirEntry } from "@/lib/fs";
 import { fileGlyph } from "@/lib/library";
 import { useSessionUser, useStudio } from "@/lib/store";
@@ -34,17 +34,16 @@ export function FilesView() {
   const [previewWidth, setPreviewWidth] = useState(360);
   const path = history[cursor] ?? [];
 
-  const visibleVaults = vaults.filter((vault) => user && (user.role === "admin" || vault.memberIds.includes(user.id)) && !vault.disabled);
+  const visibleVaults = vaults.filter((vault) => user && canSeeVault(user, vault, settings.roles));
   const mine = useMemo(
     () =>
       projects.filter((project) => {
         const vault = vaults.find((item) => item.id === project.vaultId);
-        if (!user || !vault || vault.disabled) return false;
-        if (user.role !== "admin" && !vault.memberIds.includes(user.id)) return false;
+        if (!user || !vault || !canSeeVault(user, vault, settings.roles)) return false;
         if (vaultId !== "all" && project.vaultId !== vaultId) return false;
         return true;
       }),
-    [projects, vaults, user, vaultId],
+    [projects, vaults, user, vaultId, settings.roles],
   );
   const project = mine.find((item) => item.id === projectId) ?? mine[0];
   const vault = vaults.find((item) => item.id === project?.vaultId);
@@ -237,7 +236,7 @@ export function FilesView() {
                 mode === "grid" && "h-24 self-start rounded-2xl bg-surface-2 p-3",
                 mode === "list" && "flex w-full items-center gap-2 rounded-xl px-2 py-2 hover:bg-surface-2",
                 mode === "details" && "grid w-full grid-cols-[1fr_6rem] items-center gap-2 rounded-xl px-2 py-2 hover:bg-surface-2",
-                selected?.relative === entry.relative && "ring-2 ring-sky",
+                selected?.relative === entry.relative && "ring-2 ring-inset ring-sky",
               )}
             >
               <span className="flex min-w-0 items-center gap-2">

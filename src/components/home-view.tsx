@@ -2,6 +2,7 @@ import { useState } from "react";
 import { LayoutGrid, List } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { canSeeVault, formatSmart, hello, KIND_LABEL, projectsCount, statusClass, statusLabel, todayLabel, toneFill, typeLabel } from "@/lib/format";
+import { can } from "@/lib/access";
 import { coverSrc } from "@/lib/remote";
 import { useSessionUser, useStudio, useVisibleProjects } from "@/lib/store";
 import { AvatarStack, Button, EmptyState, FolderShape, Mountains } from "@/components/ui";
@@ -18,11 +19,12 @@ export function HomeView() {
   const setDetail = useStudio((state) => state.setDetail);
   const people = useStudio((state) => state.people);
   const types = useStudio((state) => state.types);
+  const roles = useStudio((state) => state.settings.roles);
   const visible = useVisibleProjects();
   const [layout, setLayout] = useState<"list" | "grid">("list");
   if (!user) return null;
 
-  const mine = vaults.filter((vault) => canSeeVault(user, vault));
+  const mine = vaults.filter((vault) => canSeeVault(user, vault, roles));
   const active = projects.filter(
     (project) => !project.archived && mine.some((vault) => vault.id === project.vaultId),
   );
@@ -44,7 +46,7 @@ export function HomeView() {
       <section className="mt-8">
         <div className="mb-3 flex items-center justify-between">
           <h2 className="text-lg font-semibold">Хранилища</h2>
-          {user.role === "admin" && (
+          {can(user, roles, "vault.edit") && (
             <Button variant="ghost" size="sm" onClick={() => setModal({ kind: "vault" })}>
               Подключить
             </Button>

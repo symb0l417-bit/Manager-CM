@@ -1,4 +1,5 @@
 import { APP_META, STORAGE_TYPE_ID, toneBg } from "@/lib/format";
+import { can } from "@/lib/access";
 import { glyphFor } from "@/lib/library";
 import { useSessionUser, useStudio } from "@/lib/store";
 import { AppGlyph, Button, SvgMark } from "@/components/ui";
@@ -10,8 +11,9 @@ export function TemplatesView({ embedded = false }: { embedded?: boolean }) {
   const deleteType = useStudio((state) => state.deleteType);
   const user = useSessionUser();
   const icons = useStudio((state) => state.settings.icons ?? []);
+  const roles = useStudio((state) => state.settings.roles);
   const extras = useStudio((state) => state.settings.extraPrograms ?? []);
-  const admin = user?.role === "admin";
+  const admin = Boolean(user && can(user, roles, "type.edit"));
 
   return (
     <div className={embedded ? "" : "pt-5"}>
@@ -61,6 +63,12 @@ export function TemplatesView({ embedded = false }: { embedded?: boolean }) {
                   <dt className="text-muted">Версии</dt>
                   <dd>{type.versioning ? `да, ${type.versionPattern}` : "выключены"}</dd>
                 </div>
+                {type.useCanvas === false && (
+                  <div className="flex justify-between gap-3">
+                    <dt className="text-muted">Холст</dt>
+                    <dd>выключен</dd>
+                  </div>
+                )}
                 <div className="flex justify-between gap-3">
                   <dt className="text-muted">Проектов</dt>
                   <dd className="tabular-nums">{count}</dd>

@@ -16,7 +16,8 @@ import {
   workingCandidates,
 } from "@/lib/format";
 import { cropToJpeg, fitCover, loadImage, paintNameCover, renderAutoExport } from "@/lib/media";
-import { checkRoot, coverSources, exportAppFrame, grabCover, openInApp, pickFile, pickRoot, readImageFile, scanProjects, type CoverSources } from "@/lib/fs";
+import { can } from "@/lib/access";
+import { checkRoot, coverSources, exportAppFrame, grabCover, openInApp, pickFile, pickRoot, readImageFile, scanProjects, uploadTemplate, type CoverSources } from "@/lib/fs";
 import { coverSrc } from "@/lib/remote";
 import { useSessionUser, useStudio } from "@/lib/store";
 import type { AppId, Person, StorageKind, Tone } from "@/lib/types";
@@ -76,7 +77,7 @@ function CreateForm({ vaultId }: { vaultId?: string }) {
     setAssignees((ids) =>
       ids.filter((id) => {
         if (!user) return false;
-        if (user.role === "admin") return people.some((person) => person.id === id);
+        if (can(user, settings.roles, "user.edit")) return people.some((person) => person.id === id);
         return id === user.id || Boolean(current?.memberIds.includes(id));
       }),
     );
@@ -86,7 +87,7 @@ function CreateForm({ vaultId }: { vaultId?: string }) {
   const type = enabledTypes.find((item) => item.id === typeId) ?? enabledTypes[0];
   const chosen = vaults.find((item) => item.id === vault);
   const preset = presets.find((item) => item.id === presetId) ?? presets[0];
-  const photoshop = type?.appId === "photoshop";
+  const photoshop = type?.appId === "photoshop" && type.useCanvas !== false;
   const folder = type
     ? applyPattern(
         type.folderPattern || settings.folderPattern,
@@ -100,7 +101,7 @@ function CreateForm({ vaultId }: { vaultId?: string }) {
   const file = type ? templateFileName(type.templateFile, name || "проект") : "";
   const preview = chosen ? safeJoin(chosen.path, folder, file) : "";
   const candidates = people.filter(
-    (person) => user.role === "admin" || person.id === user.id || chosen?.memberIds.includes(person.id),
+    (person) => can(user, settings.roles, "user.edit") || person.id === user.id || chosen?.memberIds.includes(person.id),
   );
 
   return (
@@ -143,7 +144,7 @@ function CreateForm({ vaultId }: { vaultId?: string }) {
                 }}
                 className={
                   type?.id === item.id
-                    ? `rounded-2xl px-3 py-3 text-left ring-2 ring-ink ${toneBg[item.tone]}`
+                    ? `rounded-2xl px-3 py-3 text-left ring-2 ring-inset ring-ink ${toneBg[item.tone]}`
                     : `rounded-2xl px-3 py-3 text-left ${toneBg[item.tone]}`
                 }
               >
@@ -841,6 +842,11 @@ function TypeForm({ typeId }: { typeId?: string }) {
   const extra = settings.extraPrograms ?? [];
   const customIcons = settings.icons ?? [];
   const [iconId, setIconId] = useState(existing?.iconId ?? "folder");
+  const [draftId] = useState(existing?.id ?? `type-${Date.now().toString(36)}`);
+  const [useCanvas, setUseCanvas] = useState(existing ? existing.useCanvas !== false : true);
+  const [templateSource, setTemplateSource] = useState(existing?.templateSource ?? "");
+  const [templateUrl, setTemplateUrl] = useState(existing?.templateUrl ?? "");
+  const [uploading, setUploading] = useState(false);
 
   return (
     <ModalFrame title={existing ? "Тип проекта" : "Новый тип"} onClose={() => setModal(null)}>
@@ -849,7 +855,7 @@ function TypeForm({ typeId }: { typeId?: string }) {
         onSubmit={(event) => {
           event.preventDefault();
           saveType({
-            id: existing?.id,
+            id: existing?.id ?? draftId,
             name,
             appId,
             templateFile,
@@ -858,6 +864,9 @@ function TypeForm({ typeId }: { typeId?: string }) {
             versioning,
             versionPattern,
             iconId,
+            useCanvas,
+            templateSource,
+            templateUrl,
           });
         }}
       >
@@ -906,18 +915,53 @@ function TypeForm({ typeId }: { typeId?: string }) {
               type="button"
               variant="soft"
               className="shrink-0"
+              disabled={uploading}
               onClick={() => {
-                void pickFile().then((picked) => {
+                void pickFile().then(async (picked) => {
                   if (!picked) return;
-                  const name = picked.split(/[\\/]/).filter(Boolean).at(-1);
-                  if (name) setTemplateFile(name);
+                  const pickedName = picked.split(/[\\/]/).filter(Boolean).at(-1);
+                  if (pickedName) setTemplateFile(pickedName);
+                  setTemplateSource(picked);
+                  if (useCanvas) return;
+                  setUploading(true);
+                  const uploaded = await uploadTemplate(picked, existing?.id ?? draftId);
+                  setUploading(false);
+                  if (!uploaded.ok || !uploaded.path) {
+                    useStudio.getState().pushToast(uploaded.error ?? "Образец не загрузился");
+                    return;
+                  }
+                  setTemplateUrl(uploaded.path);
                 });
               }}
             >
-              Проводник
+              {uploading ? "…" : "Проводник"}
             </Button>
           </div>
         </Field>
+        <div className="flex items-center justify-between rounded-2xl bg-surface-2 px-3 py-2">
+          <span className="text-sm font-medium">Холст</span>
+          <Toggle
+            on={useCanvas}
+            label="Холст"
+            onClick={() => {
+              setUseCanvas((value) => {
+                const next = !value;
+                if (!next && templateSource && !templateUrl) {
+                  setUploading(true);
+                  void uploadTemplate(templateSource, existing?.id ?? draftId).then((uploaded) => {
+                    setUploading(false);
+                    if (!uploaded.ok || !uploaded.path) {
+                      useStudio.getState().pushToast(uploaded.error ?? "Образец не загрузился");
+                      return;
+                    }
+                    setTemplateUrl(uploaded.path);
+                  });
+                }
+                return next;
+              });
+            }}
+          />
+        </div>
         <Field label="Шаблон папки">
           <input className={fieldClass} value={folderPattern} onChange={(event) => setFolderPattern(event.target.value)} />
         </Field>
@@ -1198,9 +1242,16 @@ function UserForm({ userId }: { userId?: string }) {
           />
         </Field>
         <Field label="Доступ">
-          <select className={fieldClass} value={role} onChange={(event) => setRole(event.target.value as Person["role"])}>
-            <option value="user">Участник</option>
+          <select className={fieldClass} value={role} onChange={(event) => setRole(event.target.value)}>
             <option value="admin">Администратор</option>
+            <option value="user">Участник</option>
+            {(useStudio.getState().settings.roles ?? [])
+              .filter((item) => item.id !== "admin" && item.id !== "user")
+              .map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.name}
+                </option>
+              ))}
           </select>
         </Field>
         <div>

@@ -8,11 +8,13 @@ import type {
   Person,
   Project,
   ProjectType,
+  RoleDef,
   Status,
   StorageKind,
   Tone,
   Vault,
 } from "@/lib/types";
+import { can } from "@/lib/access";
 
 export const STORAGE_TYPE_ID = "t-storage";
 
@@ -327,9 +329,10 @@ export function applyAccent(accent: string, custom: string | undefined, dark: bo
   root.style.setProperty("--mint-soft", hsl(h, sat * 0.22, dark ? 0.18 : 0.96));
 }
 
-export function canSeeVault(user: Person, vault: Vault) {
+export function canSeeVault(user: Person, vault: Vault, roles?: RoleDef[]) {
   if (vault.disabled) return false;
-  return user.role === "admin" || vault.memberIds.includes(user.id);
+  if (can(user, roles, "vault.edit")) return true;
+  return vault.memberIds.includes(user.id);
 }
 
 export function workingCandidates(files: string[]) {
@@ -504,6 +507,8 @@ export function projectsCount(count: number) {
   return `${count} ${word}`;
 }
 
-export function roleLabel(role: Person["role"]) {
-  return role === "admin" ? "Администратор" : "Участник";
+export function roleLabel(role: string, roles?: { id: string; name: string }[]) {
+  if (role === "admin") return "Администратор";
+  if (role === "user") return "Участник";
+  return roles?.find((item) => item.id === role)?.name ?? role;
 }

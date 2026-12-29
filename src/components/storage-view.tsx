@@ -1,4 +1,5 @@
 import { canSeeVault, KIND_LABEL, projectsCount, toneFill } from "@/lib/format";
+import { can } from "@/lib/access";
 import { useSessionUser, useStudio } from "@/lib/store";
 import { AvatarStack, Button, FolderShape } from "@/components/ui";
 
@@ -11,9 +12,10 @@ export function StorageView() {
   const deleteVault = useStudio((state) => state.deleteVault);
   const openVault = useStudio((state) => state.openVault);
   const user = useSessionUser();
+  const roles = useStudio((state) => state.settings.roles);
   if (!user) return null;
-  const admin = user.role === "admin";
-  const mine = vaults.filter((vault) => user.role === "admin" || vault.memberIds.includes(user.id));
+  const manage = can(user, roles, "vault.edit");
+  const mine = vaults.filter((vault) => manage || (!vault.disabled && vault.memberIds.includes(user.id)) || canSeeVault(user, vault, roles));
 
   return (
     <div className="pt-5">
@@ -21,7 +23,7 @@ export function StorageView() {
         <div>
           <h1 className="text-2xl font-semibold">Хранилища</h1>
         </div>
-        {admin && <Button onClick={() => setModal({ kind: "vault" })}>Подключить</Button>}
+        {manage && <Button onClick={() => setModal({ kind: "vault" })}>Подключить</Button>}
       </div>
       <div className="grid gap-4 md:grid-cols-2">
         {mine.map((vault, index) => {
@@ -46,7 +48,7 @@ export function StorageView() {
                       <h2 className="mt-1 truncate text-xl font-semibold">{vault.name}</h2>
                       {vault.disabled && <p className="mt-1 text-sm text-danger">Отключено</p>}
                     </div>
-                    {admin && (
+                    {manage && (
                       <div className="flex gap-2">
                         <Button variant="soft" size="sm" onClick={() => setModal({ kind: "import", vaultId: vault.id })}>
                           Импорт

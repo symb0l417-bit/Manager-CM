@@ -391,6 +391,33 @@ ipcMain.handle("fs:move-folder", async (event, input) => {
   }
 });
 
+async function writeSample(target, file) {
+  const copyFrom = String(file?.copyFrom || "");
+  const downloadUrl = String(file?.downloadUrl || "");
+  if (!copyFrom && !downloadUrl) return false;
+  let downloadError = "";
+  if (downloadUrl) {
+    try {
+      const response = await fetch(downloadUrl);
+      if (!response.ok) throw new Error("Не удалось скачать образец");
+      const data = Buffer.from(await response.arrayBuffer());
+      if (!data.length) throw new Error("Образец пустой");
+      await fs.writeFile(target, data);
+      return true;
+    } catch (error) {
+      downloadError = error instanceof Error ? error.message : "Не удалось скачать образец";
+      if (!copyFrom) throw new Error(downloadError);
+    }
+  }
+  try {
+    await fs.copyFile(copyFrom, target);
+    return true;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Не удалось скопировать образец";
+    throw new Error(downloadError ? `${downloadError}. ${message}` : message);
+  }
+}
+
 ipcMain.handle("fs:write-tree", async (_event, input) => {
   const root = String(input?.root || "");
   const folder = String(input?.folder || "project");
@@ -401,7 +428,8 @@ ipcMain.handle("fs:write-tree", async (_event, input) => {
     const relative = String(file?.relative || "file.txt");
     const target = safeJoin(dir, relative);
     await fs.mkdir(path.dirname(target), { recursive: true });
-    await writeProjectFile(target, file?.content, input?.canvas);
+    const copied = await writeSample(target, file);
+    if (!copied) await writeProjectFile(target, file?.content, input?.canvas);
   }
   return dir;
 });
@@ -755,20 +783,79 @@ ipcMain.handle("app:log", (_event, message) => {
 
 ipcMain.handle("app:version", () => app.getVersion());
 
+ipcMain.handle("fs:upload-template", async (_event, input) => {
+  const file = String(input?.file || "");
+  const url = String(input?.url || "");
+  const token = String(input?.token || "");
+  const typeId = String(input?.typeId || "");
+  if (!file || !url || !typeId) return { ok: false, error: "Не указан образец" };
+  try {
+    const data = await fs.readFile(file);
+    const response = await fetch(url, {
+      method: "POST",
+      headers: {
+        authorization: token ? `Bearer ${token}` : "",
+        "content-type": "application/octet-stream",
+        "x-file-name": encodeURIComponent(path.basename(file)),
+        "x-type-id": typeId,
+      },
+      body: data,
+    });
+    const body = await response.json().catch(() => ({}));
+    if (!response.ok) return { ok: false, error: body.error || "Сервер не принял образец" };
+    return { ok: true, path: String(body.path || "") };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : "Не удалось загрузить образец" };
+  }
+});
+
 ipcMain.handle("app:install-update", async (_event, input) => {
   const fileUrl = String(input?.url || "");
   const token = String(input?.token || "");
   if (!fileUrl) return { ok: false, error: "Нет адреса обновления" };
-  const dest = path.join(path.dirname(process.execPath), "ManagerCM.next.exe");
-  const response = await fetch(fileUrl, { headers: token ? { authorization: `Bearer ${token}` } : {} });
-  if (!response.ok) return { ok: false, error: "Не удалось скачать обновление" };
-  const data = Buffer.from(await response.arrayBuffer());
-  await fs.writeFile(dest, data);
-  const bat = path.join(require("node:os").tmpdir(), "cm-update.bat");
-  const current = process.execPath;
-  const script = `@echo off\r\ntimeout /t 2 /nobreak >nul\r\nmove /y "${dest}" "${current}"\r\nstart "" "${current}"\r\n`;
-  await fs.writeFile(bat, script);
-  spawn("cmd.exe", ["/c", bat], { detached: true, stdio: "ignore", windowsHide: true }).unref();
-  setTimeout(() => app.quit(), 300);
-  return { ok: true };
+  const current = process.env.PORTABLE_EXECUTABLE_FILE || process.execPath;
+  const folder = path.dirname(current);
+  const dest = path.join(folder, "ManagerCM.update.exe");
+  writeLog(`Обновление: скачиваю в ${dest}, заменю ${current}`);
+  try {
+    const response = await fetch(fileUrl, { headers: token ? { authorization: `Bearer ${token}` } : {} });
+    if (!response.ok) {
+      writeLog(`Обновление: сервер ответил ${response.status}`);
+      return { ok: false, error: "Не удалось скачать обновление" };
+    }
+    const data = Buffer.from(await response.arrayBuffer());
+    if (data.length < 100000) {
+      writeLog(`Обновление: файл слишком маленький (${data.length})`);
+      return { ok: false, error: "Файл обновления повреждён" };
+    }
+    await fs.writeFile(dest, data);
+    const bat = path.join(require("node:os").tmpdir(), "cm-update.bat");
+    const log = path.join(folder, "connection.log");
+    const script = [
+      "@echo off",
+      "setlocal enabledelayedexpansion",
+      "set tries=0",
+      ":again",
+      "timeout /t 1 /nobreak >nul",
+      `copy /y "${dest}" "${current}" >> "${log}" 2>&1`,
+      "if not errorlevel 1 goto done",
+      "set /a tries+=1",
+      "if !tries! lss 20 goto again",
+      `echo %date% %time%  Обновление: не удалось заменить ${current} >> "${log}"`,
+      "exit /b 1",
+      ":done",
+      `del /f /q "${dest}"`,
+      `echo %date% %time%  Обновление установлено: ${current} >> "${log}"`,
+      `start "" "${current}"`,
+    ].join("\r\n");
+    await fs.writeFile(bat, script, "utf8");
+    spawn("cmd.exe", ["/c", bat], { detached: true, stdio: "ignore", windowsHide: true }).unref();
+    writeLog("Обновление скачано, программа закроется для замены файла");
+    setTimeout(() => app.quit(), 400);
+    return { ok: true };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Не удалось установить";
+    writeLog(`Обновление: ${message}`);
+    return { ok: false, error: message };
+  }
 });

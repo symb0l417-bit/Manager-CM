@@ -3,8 +3,9 @@ import { ACCENTS, APP_META, COVER_SOURCES, applyPattern, cleanTag, collectTags, 
 import { appVersion, pickProgram, pickRoot } from "@/lib/fs";
 import { FILE_ICONS, TYPE_ICONS, defaultFileIcons, safeSvg } from "@/lib/library";
 import { getServerUrl, fetchUpdateInfo, pingServer, uploadUpdate } from "@/lib/remote";
+import { ACCESS, USER_ACCESS, can } from "@/lib/access";
 import { useSessionUser, useStudio } from "@/lib/store";
-import type { CoverRule, CoverSourceId, ExtraProgram } from "@/lib/types";
+import type { CoverRule, CoverSourceId, ExtraProgram, RoleDef } from "@/lib/types";
 import { APP_VERSION } from "@/lib/version";
 import { Button, SvgMark, fieldClass, Toggle } from "@/components/ui";
 import { TemplatesView } from "@/components/templates-view";
@@ -19,6 +20,7 @@ const SECTIONS = [
   { id: "tags", label: "Теги" },
   { id: "templates", label: "Типы проектов" },
   { id: "team", label: "Команда" },
+  { id: "roles", label: "Роли" },
   { id: "canvas", label: "Холст Photoshop" },
   { id: "server", label: "Сервер" },
   { id: "updates", label: "Обновление" },
@@ -55,7 +57,14 @@ export function SettingsView() {
       .catch(() => setRemoteUpdate(null));
   }, [section]);
   if (!user) return null;
-  const admin = user.role === "admin";
+  const admin = can(user, settings.roles, "settings.edit");
+  const editUsers = can(user, settings.roles, "user.edit");
+  const canUpload = can(user, settings.roles, "update.upload");
+  const sections = SECTIONS.filter((item) => {
+    if (item.id === "roles") return editUsers;
+    if (item.id === "folders" || item.id === "programs" || item.id === "covers" || item.id === "canvas" || item.id === "server") return admin;
+    return true;
+  });
   const sample = applyPattern(
     settings.folderPattern,
     namingVars({ name: "Lookbook Весна", typeName: "Photoshop", assignee: "Морозова" }),
@@ -66,7 +75,7 @@ export function SettingsView() {
       <aside>
         <h1 className="mb-3 text-2xl font-semibold">Настройки</h1>
         <nav className="grid gap-1">
-          {SECTIONS.map((item) => (
+          {sections.map((item) => (
             <button
               key={item.id}
               type="button"
@@ -125,6 +134,7 @@ export function SettingsView() {
 
         {section === "templates" && <TemplatesView embedded />}
         {section === "team" && <UsersView embedded />}
+        {section === "roles" && editUsers && <RolesSettings />}
         {section === "covers" && <CoverSettings admin={admin} />}
         {section === "tags" && <TagSettings admin={admin} />}
 
@@ -549,7 +559,7 @@ export function SettingsView() {
                     ? `На сервере ${remoteUpdate.version}${remoteUpdate.size ? `, ${Math.max(1, Math.round(remoteUpdate.size / 1024 / 1024))} МБ` : ""}`
                     : "На сервере нет обновления"}
             </p>
-            {admin ? (
+            {canUpload ? (
               <form
                 className="mt-4 grid gap-3"
                 onSubmit={(event) => {
@@ -583,6 +593,120 @@ export function SettingsView() {
           </div>
         )}
       </div>
+    </div>
+  );
+}
+
+function RolesSettings() {
+  const settings = useStudio((state) => state.settings);
+  const updateSettings = useStudio((state) => state.updateSettings);
+  const roles = settings.roles ?? [];
+  const [name, setName] = useState("");
+  const [selected, setSelected] = useState("user");
+  const custom = roles.filter((item) => item.id !== "user" && item.id !== "admin");
+  const builtin = roles.find((item) => item.id === "user");
+  const current: RoleDef | null =
+    selected === "admin"
+      ? null
+      : selected === "user"
+        ? { id: "user", name: "Участник", access: builtin?.access ?? [...USER_ACCESS] }
+        : (custom.find((item) => item.id === selected) ?? null);
+
+  function write(next: RoleDef[], pick = selected) {
+    updateSettings({ roles: next });
+    setSelected(pick);
+  }
+
+  function saveAccess(access: string[]) {
+    if (!current) return;
+    const record = { id: current.id, name: current.name, access };
+    const next = roles.some((item) => item.id === current.id)
+      ? roles.map((item) => (item.id === current.id ? record : item))
+      : [...roles, record];
+    write(next);
+  }
+
+  const groups = [...new Set(ACCESS.map((item) => item.group))];
+
+  return (
+    <div className="grid gap-4">
+      <h2 className="font-semibold">Роли</h2>
+      <div className="flex gap-2">
+        <input className={fieldClass} value={name} placeholder="Название" onChange={(event) => setName(event.target.value)} />
+        <Button
+          type="button"
+          className="shrink-0"
+          disabled={!name.trim()}
+          onClick={() => {
+            const id = `role-${Date.now().toString(36)}`;
+            write([...roles, { id, name: name.trim(), access: [...USER_ACCESS] }], id);
+            setName("");
+          }}
+        >
+          Добавить
+        </Button>
+      </div>
+      <div className="flex flex-wrap gap-2">
+        {[
+          { id: "admin", name: "Администратор" },
+          { id: "user", name: "Участник" },
+          ...custom,
+        ].map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            onClick={() => setSelected(item.id)}
+            className={selected === item.id ? "rounded-full bg-ink px-3 py-1.5 text-sm text-bg" : "rounded-full bg-surface-2 px-3 py-1.5 text-sm"}
+          >
+            {item.name}
+          </button>
+        ))}
+      </div>
+      {selected === "admin" && <p className="text-sm text-muted">Полный доступ</p>}
+      {current && (
+        <div className="grid gap-4">
+          {current.id !== "user" && (
+            <div className="flex gap-2">
+              <input
+                className={fieldClass}
+                value={current.name}
+                onChange={(event) => {
+                  const nextName = event.target.value;
+                  write(roles.map((item) => (item.id === current.id ? { ...item, name: nextName } : item)));
+                }}
+              />
+              <Button
+                type="button"
+                variant="danger"
+                className="shrink-0"
+                onClick={() => write(roles.filter((item) => item.id !== current.id), "user")}
+              >
+                Удалить
+              </Button>
+            </div>
+          )}
+          {groups.map((group) => (
+            <div key={group}>
+              <p className="mb-2 text-sm font-medium">{group}</p>
+              <div className="grid gap-2 sm:grid-cols-2">
+                {ACCESS.filter((item) => item.group === group).map((item) => (
+                  <label key={item.id} className="flex items-center gap-2 rounded-2xl bg-surface-2 px-3 py-2 text-sm">
+                    <input
+                      type="checkbox"
+                      checked={current.access.includes(item.id)}
+                      onChange={() => {
+                        const has = current.access.includes(item.id);
+                        saveAccess(has ? current.access.filter((key) => key !== item.id) : [...current.access, item.id]);
+                      }}
+                    />
+                    {item.label}
+                  </label>
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

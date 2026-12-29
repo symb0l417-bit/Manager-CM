@@ -2,6 +2,7 @@ import { useRef, useState } from "react";
 import { format } from "date-fns";
 import { Paperclip, Pencil, Send, X } from "lucide-react";
 import { formatSmart } from "@/lib/format";
+import { can } from "@/lib/access";
 import { chatFileSrc, uploadChatFile } from "@/lib/remote";
 import { useSessionUser, useStudio } from "@/lib/store";
 import type { ChatAttachment, ChatMessage, Person, Tone } from "@/lib/types";
@@ -46,10 +47,12 @@ export function ChatView() {
   const messages = useStudio((state) => state.messages);
   const projects = useStudio((state) => state.projects);
   const chatPath = useStudio((state) => state.settings.chatPath);
+  const roles = useStudio((state) => state.settings.roles);
   const sendMessage = useStudio((state) => state.sendMessage);
   const editMessage = useStudio((state) => state.editMessage);
   const pushToast = useStudio((state) => state.pushToast);
   const setDetail = useStudio((state) => state.setDetail);
+  const maySend = Boolean(user && can(user, roles, "chat.send"));
   const [peerId, setPeerId] = useState("");
   const [text, setText] = useState("");
   const [files, setFiles] = useState<File[]>([]);
@@ -203,6 +206,7 @@ export function ChatView() {
                 );
               })}
             </div>
+            {maySend && (
             <form
               className="border-t border-line px-3 py-3"
               onSubmit={(event) => {
@@ -303,6 +307,7 @@ export function ChatView() {
                 </button>
               </div>
             </form>
+            )}
           </>
         ) : (
           <p className="m-auto text-sm text-muted">Нет собеседников</p>

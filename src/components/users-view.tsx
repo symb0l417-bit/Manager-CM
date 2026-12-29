@@ -1,4 +1,5 @@
 import { KIND_LABEL, roleLabel, toneBg } from "@/lib/format";
+import { can } from "@/lib/access";
 import { useSessionUser, useStudio } from "@/lib/store";
 import type { Role } from "@/lib/types";
 import { Avatar, Button } from "@/components/ui";
@@ -11,8 +12,9 @@ export function UsersView({ embedded = false }: { embedded?: boolean }) {
   const setModal = useStudio((state) => state.setModal);
   const deleteUser = useStudio((state) => state.deleteUser);
   const user = useSessionUser();
+  const roles = useStudio((state) => state.settings.roles);
   if (!user) return null;
-  const admin = user.role === "admin";
+  const admin = can(user, roles, "user.edit");
   const list = admin ? people : people.filter((person) => person.id === user.id);
 
   return (
@@ -20,11 +22,6 @@ export function UsersView({ embedded = false }: { embedded?: boolean }) {
       <div className="mb-4 flex items-center justify-between gap-3">
         <div>
           <h2 className={embedded ? "font-semibold" : "text-2xl font-semibold"}>Команда</h2>
-          <p className="text-sm text-muted">
-            {admin
-              ? "Роль и доступ к хранилищам. Участник видит только свои папки."
-              : "Роли и доступ настраивает администратор."}
-          </p>
         </div>
         {admin && <Button onClick={() => setModal({ kind: "user" })}>Добавить</Button>}
       </div>
@@ -48,10 +45,15 @@ export function UsersView({ embedded = false }: { embedded?: boolean }) {
                 >
                   <option value="admin">Администратор</option>
                   <option value="user">Участник</option>
+                  {(roles ?? []).filter((item) => item.id !== "admin" && item.id !== "user").map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.name}
+                    </option>
+                  ))}
                 </select>
               ) : (
                 <span className={`rounded-full px-3 py-1 text-sm ${toneBg[person.tone]}`}>
-                  {roleLabel(person.role)}
+                  {roleLabel(person.role, roles)}
                 </span>
               )}
               {admin && (

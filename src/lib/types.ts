@@ -1,4 +1,10 @@
-export type Role = "admin" | "user";
+export type Role = string;
+
+export type RoleDef = {
+  id: string;
+  name: string;
+  access: string[];
+};
 export type Tone = "sky" | "lilac" | "peach" | "mint";
 export type StorageKind = "personal" | "shared" | "archive";
 export type Status = "draft" | "progress" | "review" | "done";
@@ -36,6 +42,9 @@ export type ProjectType = {
   versioning: boolean;
   versionPattern: string;
   iconId?: string;
+  useCanvas?: boolean;
+  templateSource?: string;
+  templateUrl?: string;
 };
 
 export type Version = {
@@ -117,6 +126,7 @@ export type Settings = {
   fileIcons?: Record<string, string>;
   coverRules?: CoverRule[];
   tagCatalog?: string[];
+  roles?: RoleDef[];
 };
 
 export type ChatAttachment = {
@@ -174,6 +184,9 @@ export type TypeInput = {
   versioning: boolean;
   versionPattern: string;
   iconId?: string;
+  useCanvas?: boolean;
+  templateSource?: string;
+  templateUrl?: string;
 };
 
 export type VaultInput = {

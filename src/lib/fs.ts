@@ -1,4 +1,6 @@
-export type TreeFile = { relative: string; content: string };
+import { getServerUrl, getToken } from "@/lib/remote";
+
+export type TreeFile = { relative: string; content: string; copyFrom?: string; downloadUrl?: string };
 
 export type MaterializeResult = {
   ok: boolean;
@@ -9,6 +11,7 @@ export type MaterializeResult = {
 
 type ElectronFs = {
   writeTree?: (input: { root: string; folder: string; files: TreeFile[]; canvas?: { width: number; height: number; dpi?: number } }) => Promise<string>;
+  uploadTemplate?: (input: { file: string; typeId: string; url: string; token: string }) => Promise<{ ok: boolean; path?: string; error?: string }>;
   copyVersion?: (input: {
     root: string;
     folder: string;
@@ -84,6 +87,14 @@ export async function pickFile(): Promise<string | null> {
   const api = electron();
   if (api?.pickFile) return api.pickFile();
   return null;
+}
+
+export async function uploadTemplate(file: string, typeId: string) {
+  const api = electron();
+  const base = getServerUrl();
+  if (!api?.uploadTemplate) return { ok: false as const, error: "Загрузка образца работает в десктопной версии" };
+  if (!base) return { ok: false as const, error: "Адрес сервера не задан" };
+  return api.uploadTemplate({ file, typeId, url: `${base}/api/templates`, token: getToken() });
 }
 
 export async function pickProgram(): Promise<string | null> {

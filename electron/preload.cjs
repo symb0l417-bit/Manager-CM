@@ -23,6 +23,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
   checkDirectory: (path) => ipcRenderer.invoke("fs:check-directory", path),
   moveFolder: (input) => ipcRenderer.invoke("fs:move-folder", input),
   writeTree: (input) => ipcRenderer.invoke("fs:write-tree", input),
+  uploadTemplate: (input) => ipcRenderer.invoke("fs:upload-template", input),
   listDir: (input) => ipcRenderer.invoke("fs:list-dir", input),
   scanProjects: (root) => ipcRenderer.invoke("fs:scan-projects", root),
   copyVersion: (input) => ipcRenderer.invoke("fs:copy-version", input),

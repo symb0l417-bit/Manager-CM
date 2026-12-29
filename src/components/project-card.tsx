@@ -48,8 +48,8 @@ export function ProjectCard({ project }: { project: Project }) {
     <article
       className={cn(
         "card-lift relative overflow-hidden rounded-[1.6rem] border border-line bg-surface shadow-soft",
-        selected && "ring-2 ring-sky",
-        hot && "ring-2 ring-peach",
+        selected && "ring-2 ring-inset ring-sky",
+        hot && "ring-2 ring-inset ring-peach",
       )}
       onDragOver={(event) => {
         if (![...event.dataTransfer.types].includes("Files")) return;

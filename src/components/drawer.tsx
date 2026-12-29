@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Archive, ArchiveRestore, Copy, FileSymlink, FolderInput, FolderOpen, Play, Send, Trash2, X } from "lucide-react";
 import { STORAGE_TYPE_ID, filePath, formatDay, statusLabel, typeLabel } from "@/lib/format";
+import { can, type AccessKey } from "@/lib/access";
 import { listDir, openDefault, openInApp, readImageFile, type DirEntry } from "@/lib/fs";
 import { fileGlyph } from "@/lib/library";
 import { coverSrc } from "@/lib/remote";
@@ -39,6 +40,7 @@ function DrawerBody({ projectId }: { projectId: string }) {
   const saveType = useStudio((state) => state.saveType);
   const pushToast = useStudio((state) => state.pushToast);
   const user = useSessionUser();
+  const allow = (key: AccessKey) => Boolean(user && can(user, settings.roles, key));
   const [note, setNote] = useState("");
   const [comment, setComment] = useState("");
   const [share, setShare] = useState(false);
@@ -124,17 +126,24 @@ function DrawerBody({ projectId }: { projectId: string }) {
               <FolderOpen className="size-5" />
             </IconButton>
             {project.archived ? (
+              allow("project.archive") && (
               <IconButton label="Вернуть из архива" onClick={() => restoreProjects([project.id])}>
                 <ArchiveRestore className="size-5" />
               </IconButton>
+              )
             ) : (
+              allow("project.archive") && (
               <IconButton label="В архив" onClick={() => archiveProjects([project.id])}>
                 <Archive className="size-5" />
               </IconButton>
+              )
             )}
+            {allow("project.move") && (
             <IconButton label="Переместить" onClick={() => setModal({ kind: "move", ids: [project.id] })}>
               <FolderInput className="size-5" />
             </IconButton>
+            )}
+            {allow("chat.send") && (
             <IconButton
               label="Отправить в чат"
               onClick={() => {
@@ -147,9 +156,12 @@ function DrawerBody({ projectId }: { projectId: string }) {
             >
               <Send className="size-5" />
             </IconButton>
+            )}
+            {allow("project.delete") && (
             <IconButton label="Удалить" className="text-danger" onClick={() => setModal({ kind: "delete", ids: [project.id] })}>
               <Trash2 className="size-5" />
             </IconButton>
+            )}
           </div>
 
           <div className="mt-4 grid gap-3 sm:grid-cols-2">
@@ -158,6 +170,7 @@ function DrawerBody({ projectId }: { projectId: string }) {
               <select
                 className={fieldClass}
                 value={project.status}
+                disabled={!allow("project.edit")}
                 onChange={(event) => updateProject(project.id, { status: event.target.value as Status })}
               >
                 <option value="draft">{statusLabel("draft")}</option>
@@ -205,7 +218,7 @@ function DrawerBody({ projectId }: { projectId: string }) {
 
           <section className="mt-6">
             <h3 className="font-semibold">Версии</h3>
-            {type.versioning ? (
+            {type.versioning && allow("project.edit") ? (
               <form
                 className="mt-3 flex flex-col gap-2 sm:flex-row"
                 onSubmit={(event) => {
@@ -227,7 +240,7 @@ function DrawerBody({ projectId }: { projectId: string }) {
             ) : (
               <p className="mt-2 text-sm text-muted">
                 Для «{type.name}» версии выключены.
-                {user.role === "admin" && (
+                {allow("type.edit") && (
                   <button
                     type="button"
                     className="ml-2 font-semibold text-ink"
@@ -286,7 +299,7 @@ function DrawerBody({ projectId }: { projectId: string }) {
               {comments.length === 0 && <li className="text-sm text-muted">Нет комментариев</li>}
               {comments.map((item) => {
                 const author = people.find((person) => person.id === item.userId);
-                const canDelete = user.role === "admin" || item.userId === user.id;
+                const canDelete = item.userId === user.id || allow("comment.delete");
                 return (
                   <li key={item.id} className="rounded-2xl bg-surface-2 p-3">
                     <div className="flex items-start justify-between gap-2">
@@ -303,6 +316,7 @@ function DrawerBody({ projectId }: { projectId: string }) {
                 );
               })}
             </ul>
+            {allow("comment.write") && (
             <form
               className="mt-3 flex gap-2"
               onSubmit={(event) => {
@@ -321,6 +335,7 @@ function DrawerBody({ projectId }: { projectId: string }) {
                 Добавить
               </Button>
             </form>
+            )}
           </section>
 
           <ProjectFiles vault={vault} project={project} />

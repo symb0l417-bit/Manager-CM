@@ -18,7 +18,8 @@ import {
   templateFileName,
   uniqueFolder,
 } from "@/lib/format";
-import { getServerUrl, remoteLogin, removeCover, setServerUrl, setToken, syncChanges, uploadCover, type SyncOp } from "@/lib/remote";
+import { getServerUrl, getToken, remoteLogin, removeCover, setServerUrl, setToken, syncChanges, uploadCover, type SyncOp } from "@/lib/remote";
+import { can, type AccessKey } from "@/lib/access";
 import { connectionLog } from "@/lib/log";
 import { createSeed } from "@/lib/seed";
 import { copyVersion, materializeProject, moveFolder, openInApp, projectFiles, readImageFile, watchMoveProgress, autoProjectCover } from "@/lib/fs";
@@ -227,9 +228,9 @@ function actorOf(state: StudioState) {
   return state.people.find((person) => person.id === state.sessionUserId) ?? null;
 }
 
-function requireAdmin(state: StudioState) {
+function requireAccess(state: StudioState, key: AccessKey) {
   const person = actorOf(state);
-  if (!person || person.role !== "admin") return null;
+  if (!person || !can(person, state.settings.roles, key)) return null;
   return person;
 }
 
@@ -334,6 +335,7 @@ export const useStudio = create<StudioState>()(
         revision = 0;
         synced = { people: [], vaults: [], types: [], projects: [], messages: [] };
         syncedSettings = "";
+        syncedRoles = "[]";
         syncedCatalog = "[]";
         syncedPasswords = new Map();
         set({
@@ -432,7 +434,7 @@ export const useStudio = create<StudioState>()(
       setPassword: (userId, password) => {
         const me = actorOf(get());
         if (!me) return;
-        if (me.role !== "admin" && me.id !== userId) return;
+        if (!can(me, get().settings.roles, "user.edit") && me.id !== userId) return;
         const next = password.trim();
         if (next.length < 4) {
           get().pushToast("Пароль короче 4 символов");
@@ -453,7 +455,15 @@ export const useStudio = create<StudioState>()(
         const vault = state.vaults.find((item) => item.id === input.vaultId);
         const name = input.name.trim();
         if (!user || !type || !vault) return;
-        if (!canSeeVault(user, vault)) {
+        if (!can(user, state.settings.roles, "project.create")) {
+          get().pushToast("Нет права создавать проекты");
+          return;
+        }
+        if (type.useCanvas === false && !type.templateSource && !type.templateUrl) {
+          get().pushToast("У типа нет файла образца");
+          return;
+        }
+        if (!canSeeVault(user, vault, state.settings.roles)) {
           get().pushToast("Нет доступа к этому хранилищу");
           return;
         }
@@ -503,11 +513,24 @@ export const useStudio = create<StudioState>()(
           detailId: id,
         }));
         const canvas = input.canvas;
+        const copySample = type.useCanvas === false;
+        const templateUrl = type.templateUrl
+          ? `${getServerUrl()}${type.templateUrl}${getToken() ? `?token=${encodeURIComponent(getToken())}` : ""}`
+          : "";
         void materializeProject({
           root: vault.path,
           folder,
-          files: projectFiles(name, file, versioning),
-          canvas,
+          files: projectFiles(name, file, versioning).map((item) =>
+            copySample && item.relative === file
+              ? {
+                  ...item,
+                  content: "",
+                  copyFrom: type.templateSource || undefined,
+                  downloadUrl: templateUrl || undefined,
+                }
+              : item,
+          ),
+          canvas: copySample ? undefined : canvas,
         }).then(async (result) => {
           if (!result.ok) {
             get().pushToast(result.error ?? "Папка не создана");
@@ -526,7 +549,8 @@ export const useStudio = create<StudioState>()(
         const user = actorOf(state);
         const project = state.projects.find((item) => item.id === id);
         const vault = state.vaults.find((item) => item.id === project?.vaultId);
-        if (!user || !project || !vault || !canSeeVault(user, vault)) return;
+        if (!user || !project || !vault || !canSeeVault(user, vault, state.settings.roles)) return;
+        if (!can(user, state.settings.roles, "project.edit")) return;
         set((current) => ({
           projects: current.projects.map((item) =>
             item.id === id
@@ -543,13 +567,13 @@ export const useStudio = create<StudioState>()(
 
       patchProjects: (ids, patch) => {
         const user = actorOf(get());
-        if (!user || ids.length === 0) return;
+        if (!user || !can(user, get().settings.roles, "project.edit") || ids.length === 0) return;
         const allow = new Set(ids);
         set((current) => ({
           projects: current.projects.map((item) => {
             if (!allow.has(item.id)) return item;
             const vault = current.vaults.find((entry) => entry.id === item.vaultId);
-            if (!vault || !canSeeVault(user, vault)) return item;
+            if (!vault || !canSeeVault(user, vault, current.settings.roles)) return item;
             return { ...item, ...patch, updatedAt: new Date().toISOString() };
           }),
         }));
@@ -593,7 +617,7 @@ export const useStudio = create<StudioState>()(
       addComment: (id, text) => {
         const body = text.trim();
         const user = actorOf(get());
-        if (!user || !body) return;
+        if (!user || !body || !can(user, get().settings.roles, "comment.write")) return;
         const comment = { id: uid(), userId: user.id, text: body, createdAt: new Date().toISOString() };
         set((state) => ({
           projects: state.projects.map((project) =>
@@ -603,18 +627,18 @@ export const useStudio = create<StudioState>()(
       },
 
       deleteComment: (projectId, commentId) => {
-        const user = actorOf(get());
+        const state = get();
+        const user = actorOf(state);
         if (!user) return;
-        set((state) => ({
-          projects: state.projects.map((project) =>
-            project.id === projectId
-              ? {
-                  ...project,
-                  comments: (project.comments ?? []).filter(
-                    (item) => item.id !== commentId || (user.role !== "admin" && item.userId !== user.id),
-                  ),
-                }
-              : project,
+        const project = state.projects.find((item) => item.id === projectId);
+        const comment = project?.comments?.find((item) => item.id === commentId);
+        if (!comment) return;
+        if (comment.userId !== user.id && !can(user, state.settings.roles, "comment.delete")) return;
+        set((current) => ({
+          projects: current.projects.map((item) =>
+            item.id === projectId
+              ? { ...item, comments: (item.comments ?? []).filter((entry) => entry.id !== commentId) }
+              : item,
           ),
         }));
       },
@@ -628,6 +652,10 @@ export const useStudio = create<StudioState>()(
           return;
         }
         if (!user || !toId || toId === user.id || (!body && !projectId && files.length === 0)) return;
+        if (!can(user, get().settings.roles, "chat.send")) {
+          get().pushToast("Нет права писать в чат");
+          return;
+        }
         const message: ChatMessage = {
           id: uid(),
           fromId: user.id,
@@ -659,6 +687,7 @@ export const useStudio = create<StudioState>()(
         const project = state.projects.find((item) => item.id === id);
         const type = state.types.find((item) => item.id === project?.typeId);
         if (!project || !type) return;
+        if (!can(actorOf(state), state.settings.roles, "project.edit")) return;
         if (!type.versioning) {
           get().pushToast("Версии для этого типа выключены");
           return;
@@ -708,7 +737,10 @@ export const useStudio = create<StudioState>()(
       archiveProjects: (ids) => {
         const state = get();
         const user = actorOf(state);
-        if (!user) return;
+        if (!user || !can(user, state.settings.roles, "project.archive")) {
+          get().pushToast("Нет права архивировать");
+          return;
+        }
         const archivePath = state.settings.archivePath?.trim();
         if (!archivePath) {
           get().pushToast("Сначала выберите папку архива в Настройки → Папки");
@@ -776,7 +808,10 @@ export const useStudio = create<StudioState>()(
       restoreProjects: (ids) => {
         const state = get();
         const user = actorOf(state);
-        if (!user) return;
+        if (!user || !can(user, state.settings.roles, "project.archive")) {
+          get().pushToast("Нет права архивировать");
+          return;
+        }
         void (async () => {
           let done = 0;
           for (const id of ids) {
@@ -785,8 +820,8 @@ export const useStudio = create<StudioState>()(
             const from = get().vaults.find((item) => item.id === project.vaultId);
             const dest =
               get().vaults.find((item) => item.id === project.homeVaultId && item.kind !== "archive" && !item.disabled) ??
-              get().vaults.find((item) => item.kind === "shared" && canSeeVault(user, item) && !item.disabled) ??
-              get().vaults.find((item) => item.kind !== "archive" && canSeeVault(user, item) && !item.disabled);
+              get().vaults.find((item) => item.kind === "shared" && canSeeVault(user, item, get().settings.roles) && !item.disabled) ??
+              get().vaults.find((item) => item.kind !== "archive" && canSeeVault(user, item, get().settings.roles) && !item.disabled);
             if (!dest) {
               get().pushToast("Нет хранилища, куда вернуть проект");
               continue;
@@ -821,8 +856,8 @@ export const useStudio = create<StudioState>()(
         const state = get();
         const user = actorOf(state);
         const vault = state.vaults.find((item) => item.id === vaultId);
-        if (!user || !vault || !canSeeVault(user, vault)) {
-          get().pushToast("Нет доступа к хранилищу");
+        if (!user || !vault || !canSeeVault(user, vault, state.settings.roles) || !can(user, state.settings.roles, "project.move")) {
+          get().pushToast("Нет права переносить проекты");
           return;
         }
         void (async () => {
@@ -876,6 +911,11 @@ export const useStudio = create<StudioState>()(
       },
 
       deleteProjects: (ids) => {
+        const user = actorOf(get());
+        if (!user || !can(user, get().settings.roles, "project.delete")) {
+          get().pushToast("Нет права удалять проекты");
+          return;
+        }
         set((state) => ({
           projects: state.projects.filter((item) => !ids.includes(item.id)),
           deletedIds: {
@@ -891,8 +931,8 @@ export const useStudio = create<StudioState>()(
       },
 
       saveType: (input) => {
-        if (!requireAdmin(get())) {
-          get().pushToast("Типы настраивает администратор");
+        if (!requireAccess(get(), "type.edit")) {
+          get().pushToast("Нет права менять типы");
           return;
         }
         const name = input.name.trim();
@@ -912,7 +952,17 @@ export const useStudio = create<StudioState>()(
             return {
               types: state.types.map((item) =>
                 item.id === input.id
-                  ? { ...item, ...input, name, templateFile, folderPattern, versionPattern }
+                  ? {
+                      ...item,
+                      ...input,
+                      name,
+                      templateFile,
+                      folderPattern,
+                      versionPattern,
+                      useCanvas: input.useCanvas,
+                      templateSource: input.templateSource,
+                      templateUrl: input.templateUrl,
+                    }
                   : item,
               ),
               modal: null,
@@ -922,7 +972,7 @@ export const useStudio = create<StudioState>()(
             types: [
               ...state.types,
               {
-                id: uid(),
+                id: input.id || uid(),
                 name,
                 appId: input.appId,
                 iconId: input.iconId,
@@ -931,6 +981,9 @@ export const useStudio = create<StudioState>()(
                 folderPattern,
                 versioning: input.versioning,
                 versionPattern,
+                useCanvas: input.useCanvas,
+                templateSource: input.templateSource,
+                templateUrl: input.templateUrl,
               },
             ],
             modal: null,
@@ -940,7 +993,7 @@ export const useStudio = create<StudioState>()(
       },
 
       deleteType: (id) => {
-        if (!requireAdmin(get())) return;
+        if (!requireAccess(get(), "type.edit")) return;
         if (id === STORAGE_TYPE_ID) {
           get().pushToast("Категорию «Хранилище» нельзя удалить");
           return;
@@ -956,8 +1009,8 @@ export const useStudio = create<StudioState>()(
       },
 
       saveVault: (input) => {
-        if (!requireAdmin(get())) {
-          get().pushToast("Хранилища подключает администратор");
+        if (!requireAccess(get(), "vault.edit")) {
+          get().pushToast("Нет права менять хранилища");
           return;
         }
         let path = "";
@@ -1001,7 +1054,7 @@ export const useStudio = create<StudioState>()(
         const state = get();
         const user = actorOf(state);
         const vault = state.vaults.find((item) => item.id === vaultId);
-        if (!user || !vault || !canSeeVault(user, vault)) return;
+        if (!user || !vault || !canSeeVault(user, vault, state.settings.roles)) return;
         const existing = new Set(
           state.projects.filter((item) => item.vaultId === vaultId).map((item) => item.folderName),
         );
@@ -1103,7 +1156,7 @@ export const useStudio = create<StudioState>()(
       },
 
       deleteVault: (id) => {
-        if (!requireAdmin(get())) return;
+        if (!requireAccess(get(), "vault.edit")) return;
         set((state) => {
           const projectIds = state.projects.filter((item) => item.vaultId === id).map((item) => item.id);
           return {
@@ -1122,7 +1175,7 @@ export const useStudio = create<StudioState>()(
       },
 
       disableVault: (id) => {
-        if (!requireAdmin(get())) return;
+        if (!requireAccess(get(), "vault.edit")) return;
         set((state) => ({
           vaults: state.vaults.map((vault) =>
             vault.id === id ? { ...vault, disabled: !vault.disabled } : vault,
@@ -1156,7 +1209,7 @@ export const useStudio = create<StudioState>()(
       },
 
       toggleMember: (vaultId, userId) => {
-        if (!requireAdmin(get())) return;
+        if (!requireAccess(get(), "vault.edit")) return;
         set((state) => ({
           vaults: state.vaults.map((vault) => {
             if (vault.id !== vaultId) return vault;
@@ -1173,7 +1226,7 @@ export const useStudio = create<StudioState>()(
 
       setRole: (id, role) => {
         const state = get();
-        if (!requireAdmin(state)) return;
+        if (!requireAccess(state, "user.edit")) return;
         const target = state.people.find((person) => person.id === id);
         if (!target) return;
         if (target.role === "admin" && role !== "admin") {
@@ -1189,8 +1242,8 @@ export const useStudio = create<StudioState>()(
       },
 
       saveUser: (input) => {
-        if (!requireAdmin(get())) {
-          get().pushToast("Людей добавляет администратор");
+        if (!requireAccess(get(), "user.edit")) {
+          get().pushToast("Нет права менять людей");
           return;
         }
         const name = input.name.trim();
@@ -1249,7 +1302,7 @@ export const useStudio = create<StudioState>()(
 
       deleteUser: (id) => {
         const state = get();
-        const me = requireAdmin(state);
+        const me = requireAccess(state, "user.edit");
         if (!me) return;
         if (me.id === id) {
           get().pushToast("Нельзя удалить себя");
@@ -1339,6 +1392,7 @@ let synced: Record<"people" | "vaults" | "types" | "projects" | "messages", Arra
 
 let syncedPasswords = new Map<string, string>();
 let syncedSettings = "";
+let syncedRoles = "[]";
 let syncedCatalog = "[]";
 
 function rememberPassword(id: string, password: string | undefined) {
@@ -1348,6 +1402,12 @@ function rememberPassword(id: string, password: string | undefined) {
 function sharedSlice(settings: StudioState["settings"]) {
   const { appPaths, theme, accent, customAccent, ...rest } = settings;
   return rest;
+}
+
+function rememberSettings(settings: StudioState["settings"]) {
+  syncedSettings = JSON.stringify(sharedSlice(settings));
+  syncedCatalog = catalogOf(settings);
+  syncedRoles = JSON.stringify(settings.roles ?? []);
 }
 
 function catalogOf(settings: { tagCatalog?: string[] }) {
@@ -1381,7 +1441,7 @@ function mergeSharedSettings(remote: unknown, local: StudioState["settings"]): S
     chatPath: typeof incoming.chatPath === "string" ? incoming.chatPath : (local.chatPath ?? ""),
     extraPrograms: Array.isArray(incoming.extraPrograms) ? incoming.extraPrograms : local.extraPrograms,
     icons: Array.isArray(incoming.icons) ? incoming.icons : local.icons,
-    fileIcons: incoming.fileIcons && typeof incoming.fileIcons === "object" ? incoming.fileIcons : local.fileIcons,
+    roles: Array.isArray(incoming.roles) ? incoming.roles : local.roles,
   };
 }
 
@@ -1448,11 +1508,17 @@ function collectOps(state: StudioState): SyncOp[] {
   }
   const user = state.people.find((person) => person.id === state.sessionUserId);
   const nextSettings = JSON.stringify(sharedSlice(state.settings));
-  if (user?.role === "admin" && nextSettings !== syncedSettings) {
-    ops.push({ kind: "put", bucket: "settings", id: "settings", value: JSON.parse(nextSettings) });
+  if (user && can(user, state.settings.roles, "settings.edit") && nextSettings !== syncedSettings) {
+    ops.push({ kind: "put", bucket: "settings", id: "settings", value: JSON.parse(nextSettings) as Settings });
   } else if (user) {
+    const value: { tagCatalog?: string[]; roles?: Settings["roles"] } = {};
     const added = addedTags(state.settings.tagCatalog, syncedCatalog);
-    if (added.length) ops.push({ kind: "put", bucket: "settings", id: "settings", value: { tagCatalog: added } });
+    if (added.length) value.tagCatalog = added;
+    if (can(user, state.settings.roles, "user.edit")) {
+      const rolesJson = JSON.stringify(state.settings.roles ?? []);
+      if (rolesJson !== syncedRoles) value.roles = state.settings.roles ?? [];
+    }
+    if (value.tagCatalog || value.roles) ops.push({ kind: "put", bucket: "settings", id: "settings", value });
   }
   return ops;
 }
@@ -1460,8 +1526,7 @@ function collectOps(state: StudioState): SyncOp[] {
 function applySyncedOp(op: SyncOp) {
   if (op.bucket === "settings") {
     const current = useStudio.getState().settings;
-    syncedSettings = JSON.stringify(sharedSlice(current));
-    syncedCatalog = catalogOf(current);
+    rememberSettings(current);
     return;
   }
   const list = synced[op.bucket];
@@ -1488,8 +1553,7 @@ function applyRemoteOp(op: SyncOp) {
   if (op.bucket === "settings") {
     useStudio.setState((state) => ({ settings: mergeSharedSettings(op.value, state.settings) }));
     const current = useStudio.getState().settings;
-    syncedSettings = JSON.stringify(sharedSlice(current));
-    syncedCatalog = catalogOf(current);
+    rememberSettings(current);
     return;
   }
   const bucket = op.bucket;
@@ -1567,6 +1631,7 @@ function applyServerSnapshot(remoteState: {
     ? remoteState.settings
     : {}) as StudioState["settings"];
   syncedSettings = JSON.stringify(sharedSlice(remoteSettings));
+  syncedRoles = JSON.stringify(remoteSettings.roles ?? []);
   syncedCatalog = catalogOf(remoteSettings);
   revision = remoteState.revision;
   applyingRemote = false;
@@ -1673,9 +1738,10 @@ export function useVisibleProjects() {
   const types = useStudio((state) => state.types);
   const people = useStudio((state) => state.people);
   const filters = useStudio((state) => state.filters);
+  const roles = useStudio((state) => state.settings.roles);
   const user = useSessionUser();
   if (!user) return [];
-  const allowed = new Set(vaults.filter((vault) => canSeeVault(user, vault)).map((vault) => vault.id));
+  const allowed = new Set(vaults.filter((vault) => canSeeVault(user, vault, roles)).map((vault) => vault.id));
   const matched = projects.filter(
     (project) => allowed.has(project.vaultId) && matchProject(project, filters, vaults, types, people),
   );
