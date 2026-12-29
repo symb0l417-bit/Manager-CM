@@ -22,7 +22,7 @@ import { getServerUrl, getToken, remoteLogin, removeCover, setServerUrl, setToke
 import { can, type AccessKey } from "@/lib/access";
 import { connectionLog } from "@/lib/log";
 import { createSeed } from "@/lib/seed";
-import { copyVersion, materializeProject, moveFolder, openInApp, projectFiles, readImageFile, watchMoveProgress, autoProjectCover } from "@/lib/fs";
+import { copyVersion, materializeProject, moveFolder, openInApp, projectFiles, readImageFile, watchMoveProgress, autoProjectCover, chatFolder, loadChat, removeProjectDir, saveChat } from "@/lib/fs";
 import { fitCover } from "@/lib/media";
 import {
   defaultFilters,
@@ -191,7 +191,7 @@ export type StudioState = Data & {
     toId: string,
     text: string,
     projectId?: string,
-    attachments?: ChatMessage["attachments"],
+    attachments?: { name: string; mime?: string; size?: number; sourcePath?: string }[],
     replyTo?: string,
   ) => void;
   editMessage: (id: string, text: string) => void;
@@ -200,7 +200,7 @@ export type StudioState = Data & {
   deleteVersion: (projectId: string, versionId: string) => void;
   restoreProjects: (ids: string[]) => void;
   moveProjects: (ids: string[], vaultId: string) => void;
-  deleteProjects: (ids: string[]) => void;
+  deleteProjects: (ids: string[], removeFiles?: boolean) => void;
   saveType: (input: TypeInput) => void;
   deleteType: (id: string) => void;
   saveVault: (input: VaultInput) => void;
@@ -308,6 +308,8 @@ export const useStudio = create<StudioState>()(
             filters: defaultFilters,
           });
           connectionLog(`вход «${name}»: пустило, ревизия ${result.state?.revision ?? "?"}, проектов ${result.state?.projects?.length ?? 0}`);
+          startChatWatch();
+          void refreshChat();
           void flushSync();
           get().pushToast("Подключено к серверу");
           return true;
@@ -331,6 +333,7 @@ export const useStudio = create<StudioState>()(
       },
 
       logout: () => {
+        stopChatWatch();
         setToken("");
         revision = 0;
         synced = { people: [], vaults: [], types: [], projects: [], messages: [] };
@@ -644,18 +647,22 @@ export const useStudio = create<StudioState>()(
       },
 
       sendMessage: (toId, text, projectId, attachments, replyTo) => {
-        const user = actorOf(get());
+        const state = get();
+        const user = actorOf(state);
         const body = text.trim();
         const files = attachments ?? [];
-        if (!get().settings.chatPath?.trim()) {
+        const root = state.settings.chatPath?.trim() || "";
+        if (!root) {
           get().pushToast("Папка чата не задана");
           return;
         }
         if (!user || !toId || toId === user.id || (!body && !projectId && files.length === 0)) return;
-        if (!can(user, get().settings.roles, "chat.send")) {
+        if (!can(user, state.settings.roles, "chat.send")) {
           get().pushToast("Нет права писать в чат");
           return;
         }
+        const peer = state.people.find((person) => person.id === toId);
+        if (!peer) return;
         const message: ChatMessage = {
           id: uid(),
           fromId: user.id,
@@ -664,22 +671,49 @@ export const useStudio = create<StudioState>()(
           projectId: projectId || null,
           createdAt: new Date().toISOString(),
           replyTo: replyTo || null,
-          attachments: files,
+          attachments: [],
         };
-        set((state) => ({ messages: [...state.messages, message] }));
+        void enqueueChat(async () => {
+          const saved = await saveChat({
+            root,
+            folder: chatFolder(user.name, peer.name),
+            message,
+            files: files.map((file) => ({ name: file.name, mime: file.mime, sourcePath: file.sourcePath })),
+          });
+          if (!saved.ok || !saved.message) {
+            get().pushToast(saved.error ?? "Не удалось записать сообщение");
+            return;
+          }
+          chatFromDisk = true;
+          applyingRemote = true;
+          useStudio.setState((current) => ({ messages: upsertMessage(current.messages, saved.message as ChatMessage) }));
+          applyingRemote = false;
+        });
       },
 
       editMessage: (id, text) => {
-        const user = actorOf(get());
+        const state = get();
+        const user = actorOf(state);
         const body = text.trim();
-        if (!user || !body) return;
-        set((state) => ({
-          messages: state.messages.map((item) =>
-            item.id === id && (item.fromId === user.id || user.role === "admin")
-              ? { ...item, text: body, editedAt: new Date().toISOString() }
-              : item,
-          ),
-        }));
+        const message = state.messages.find((item) => item.id === id);
+        const root = state.settings.chatPath?.trim() || "";
+        if (!user || !message || !body || !root) return;
+        if (message.fromId !== user.id && user.role !== "admin") return;
+        const peer = state.people.find((person) => person.id === message.toId);
+        const author = state.people.find((person) => person.id === message.fromId);
+        if (!peer || !author) return;
+        const next = { ...message, text: body, editedAt: new Date().toISOString() };
+        void enqueueChat(async () => {
+          const saved = await saveChat({ root, folder: chatFolder(author.name, peer.name), message: next });
+          if (!saved.ok || !saved.message) {
+            get().pushToast(saved.error ?? "Не удалось изменить сообщение");
+            return;
+          }
+          chatFromDisk = true;
+          applyingRemote = true;
+          useStudio.setState((current) => ({ messages: upsertMessage(current.messages, saved.message as ChatMessage) }));
+          applyingRemote = false;
+        });
       },
 
       addVersion: (id, note) => {
@@ -910,24 +944,35 @@ export const useStudio = create<StudioState>()(
         })();
       },
 
-      deleteProjects: (ids) => {
-        const user = actorOf(get());
-        if (!user || !can(user, get().settings.roles, "project.delete")) {
+      deleteProjects: (ids, removeFiles) => {
+        const state = get();
+        const user = actorOf(state);
+        if (!user || !can(user, state.settings.roles, "project.delete")) {
           get().pushToast("Нет права удалять проекты");
           return;
         }
-        set((state) => ({
-          projects: state.projects.filter((item) => !ids.includes(item.id)),
+        const doomed = state.projects.filter((item) => ids.includes(item.id));
+        set((current) => ({
+          projects: current.projects.filter((item) => !ids.includes(item.id)),
           deletedIds: {
-            vaults: state.deletedIds?.vaults ?? [],
-            projects: [...new Set([...(state.deletedIds?.projects ?? []), ...ids])],
+            vaults: current.deletedIds?.vaults ?? [],
+            projects: [...new Set([...(current.deletedIds?.projects ?? []), ...ids])],
           },
           selectedIds: [],
           selecting: false,
           modal: null,
-          detailId: state.detailId && ids.includes(state.detailId) ? null : state.detailId,
+          detailId: current.detailId && ids.includes(current.detailId) ? null : current.detailId,
         }));
         get().pushToast(ids.length > 1 ? "Проекты удалены" : "Проект удалён");
+        if (!removeFiles) return;
+        void (async () => {
+          for (const project of doomed) {
+            const vault = state.vaults.find((item) => item.id === project.vaultId);
+            if (!vault?.path || !project.folderName) continue;
+            const removed = await removeProjectDir(vault.path, project.folderName);
+            if (!removed.ok) get().pushToast(removed.error ?? "Папка проекта не удалилась");
+          }
+        })();
       },
 
       saveType: (input) => {
@@ -1494,7 +1539,6 @@ function collectOps(state: StudioState): SyncOp[] {
     ...diffBucket("vaults", state.vaults.filter((item) => !dead.has(`vaults:${item.id}`))),
     ...diffBucket("types", state.types),
     ...diffBucket("projects", state.projects.filter((item) => !dead.has(`projects:${item.id}`))),
-    ...diffBucket("messages", state.messages),
   ].filter((op) => !(op.kind === "put" && dead.has(`${op.bucket}:${op.id}`)));
   for (const id of state.deletedIds?.vaults ?? []) {
     if (!ops.some((op) => op.kind === "del" && op.bucket === "vaults" && op.id === id)) {
@@ -1610,7 +1654,9 @@ function applyServerSnapshot(remoteState: {
       return withoutWorkingFile(wired) ? { ...wired, typeId: STORAGE_TYPE_ID } : wired;
     })
     .filter((item) => !deadProjects.has(item.id) && !deadVaults.has(item.vaultId));
-  const messages = (Array.isArray(remoteState.messages) ? remoteState.messages : []) as ChatMessage[];
+  const messages = chatFromDisk
+    ? local.messages
+    : ((Array.isArray(remoteState.messages) ? remoteState.messages : []) as ChatMessage[]);
   applyingRemote = true;
   useStudio.setState({
     people,
@@ -1639,6 +1685,85 @@ function applyServerSnapshot(remoteState: {
 
 let flushing = false;
 let lastQuietLog = 0;
+let chatFromDisk = false;
+let chatTimer: ReturnType<typeof setInterval> | null = null;
+let chatChain = Promise.resolve();
+
+function enqueueChat(job: () => Promise<void>) {
+  chatChain = chatChain.then(job, job);
+  return chatChain;
+}
+
+function upsertMessage(list: ChatMessage[], message: ChatMessage) {
+  const index = list.findIndex((item) => item.id === message.id);
+  const next = index >= 0 ? list.map((item, itemIndex) => (itemIndex === index ? message : item)) : [...list, message];
+  return next.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+}
+
+function stopChatWatch() {
+  if (chatTimer) clearInterval(chatTimer);
+  chatTimer = null;
+  chatFromDisk = false;
+}
+
+function startChatWatch() {
+  if (chatTimer) return;
+  chatTimer = setInterval(() => {
+    void refreshChat();
+  }, 2000);
+}
+
+export function refreshChat() {
+  return enqueueChat(() => syncChatDisk());
+}
+
+async function syncChatDisk() {
+  const state = useStudio.getState();
+  const root = state.settings.chatPath?.trim() || "";
+  if (!root || !state.sessionUserId) return;
+  const disk = await loadChat(root);
+  if (!disk.ok) return;
+  if (!chatFromDisk) {
+    const have = new Set(disk.messages.map((item) => item.id));
+    let failed = false;
+    for (const message of state.messages) {
+      if (have.has(message.id)) continue;
+      const from = state.people.find((person) => person.id === message.fromId);
+      const to = state.people.find((person) => person.id === message.toId);
+      if (!from || !to) continue;
+      const legacy = (message.attachments ?? []).filter((file) => String(file.path || "").startsWith("/api/"));
+      const local = (message.attachments ?? []).filter((file) => !String(file.path || "").startsWith("/api/"));
+      const token = getToken();
+      const base = getServerUrl();
+      const saved = await saveChat({
+        root,
+        folder: chatFolder(from.name, to.name),
+        message: { ...message, attachments: local },
+        files: legacy.map((file) => ({
+          name: file.name,
+          mime: file.mime,
+          downloadUrl: `${base}${file.path}${token ? `?token=${encodeURIComponent(token)}` : ""}`,
+        })),
+      });
+      if (saved.ok) have.add(message.id);
+      else failed = true;
+    }
+    if (!failed) chatFromDisk = true;
+  }
+  const next = await loadChat(root);
+  if (!next.ok) return;
+  const merged = new Map(next.messages.map((item) => [item.id, item]));
+  if (!chatFromDisk) {
+    for (const message of useStudio.getState().messages) {
+      if (!merged.has(message.id)) merged.set(message.id, message);
+    }
+  }
+  const list = [...merged.values()].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  if (JSON.stringify(useStudio.getState().messages) === JSON.stringify(list)) return;
+  applyingRemote = true;
+  useStudio.setState({ messages: list });
+  applyingRemote = false;
+}
 
 async function flushSync(quiet = false) {
   if (flushing) return false;
@@ -1683,6 +1808,7 @@ async function flushSync(quiet = false) {
       if (!ops.length && !(result.ops && result.ops.length)) break;
     }
     useStudio.setState({ serverDown: false, serverError: "" });
+    void refreshChat();
     return true;
   } catch (error) {
     applyingRemote = false;
@@ -1711,7 +1837,6 @@ useStudio.subscribe((state, prev) => {
     state.vaults === prev.vaults &&
     state.types === prev.types &&
     state.projects === prev.projects &&
-    state.messages === prev.messages &&
     state.settings === prev.settings
   ) {
     return;

@@ -759,25 +759,16 @@ function MoveForm({ ids }: { ids: string[] }) {
 }
 
 function DeleteForm({ ids }: { ids: string[] }) {
-  const projects = useStudio((state) => state.projects);
   const deleteProjects = useStudio((state) => state.deleteProjects);
   const setModal = useStudio((state) => state.setModal);
-  const names = ids
-    .map((id) => projects.find((item) => item.id === id)?.name)
-    .filter((name): name is string => Boolean(name));
   return (
-    <ModalFrame title="Удалить проекты" onClose={() => setModal(null)}>
-      <p className="text-sm text-pretty text-muted">
-        {names.slice(0, 4).join(", ")}
-        {names.length > 4 ? ` и ещё ${names.length - 4}` : ""} исчезнут из стола. Вернуть можно только
-        восстановлением демо.
-      </p>
-      <div className="mt-4 flex gap-2">
-        <Button variant="soft" onClick={() => setModal(null)}>
-          Отмена
+    <ModalFrame title="Удалить также файлы проекта?" onClose={() => setModal(null)}>
+      <div className="mt-2 flex gap-2">
+        <Button variant="soft" onClick={() => deleteProjects(ids, false)}>
+          Нет
         </Button>
-        <Button variant="danger" onClick={() => deleteProjects(ids)}>
-          Удалить
+        <Button variant="danger" onClick={() => deleteProjects(ids, true)}>
+          Да
         </Button>
       </div>
     </ModalFrame>

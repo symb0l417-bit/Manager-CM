@@ -161,7 +161,7 @@ export function AppGlyph({ id, className }: { id: AppId; className?: string }) {
 
 export function Mountains({ className }: { className?: string }) {
   return (
-    <svg viewBox="0 0 160 90" className={cn("h-full w-full text-ink/25", className)} aria-hidden="true">
+    <svg viewBox="0 0 160 90" preserveAspectRatio="none" className={cn("block h-full w-full text-ink/25", className)} aria-hidden="true">
       <rect width="160" height="90" fill="currentColor" opacity="0.08" />
       <path d="M0 72 28 40l22 18 26-34 34 36 18-16 32 28v18H0z" fill="currentColor" opacity="0.45" />
       <path d="M0 80 36 58l20 12 30-22 28 20 16-10 30 22v10H0z" fill="currentColor" opacity="0.28" />

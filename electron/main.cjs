@@ -445,6 +445,51 @@ function rendererRoot() {
   return candidates[0];
 }
 
+function serveChatAsset(url, res) {
+  if (url.pathname !== "/chat-asset") return false;
+  try {
+    const root = url.searchParams.get("root") || "";
+    const folder = url.searchParams.get("folder") || "";
+    const name = path.basename(url.searchParams.get("name") || "");
+    if (!root || !folder || !name || name === "messages.json" || name.startsWith(".")) {
+      res.writeHead(404);
+      res.end();
+      return true;
+    }
+    const file = safeJoin(safeJoin(root, folder), name);
+    const info = fsSync.statSync(file);
+    if (!info.isFile()) {
+      res.writeHead(404);
+      res.end();
+      return true;
+    }
+    const ext = path.extname(file).toLowerCase();
+    const kinds = {
+      ".png": "image/png",
+      ".jpg": "image/jpeg",
+      ".jpeg": "image/jpeg",
+      ".gif": "image/gif",
+      ".webp": "image/webp",
+      ".bmp": "image/bmp",
+      ".pdf": "application/pdf",
+      ".txt": "text/plain; charset=utf-8",
+    };
+    res.writeHead(200, {
+      "content-type": kinds[ext] || "application/octet-stream",
+      "content-length": info.size,
+      "access-control-allow-origin": "*",
+      "cache-control": "no-cache",
+    });
+    fsSync.createReadStream(file).pipe(res);
+  } catch {
+    if (!res.headersSent) {
+      res.writeHead(404);
+      res.end();
+    }
+  }
+  return true;
+}
+
 function startStatic() {
   const root = rendererRoot();
   const types = {
@@ -462,6 +507,7 @@ function startStatic() {
   return new Promise((resolve, reject) => {
     const server = http.createServer((req, res) => {
       const url = new URL(req.url || "/", "http://127.0.0.1");
+      if (serveChatAsset(url, res)) return;
       let pathname = decodeURIComponent(url.pathname);
       if (pathname === "/") pathname = "/index.html";
       pathname = pathname.replace(/^[/\\]+/, "");
@@ -490,6 +536,18 @@ function startStatic() {
 app.whenReady().then(async () => {
   writeLog(`старт  версия ${app.getVersion()}  лог ${path.join(logFolder(), "connection.log")}`);
   if (!isDev) staticServer = await startStatic();
+  else {
+    await new Promise((resolve, reject) => {
+      const server = http.createServer((req, res) => {
+        const url = new URL(req.url || "/", "http://127.0.0.1");
+        if (serveChatAsset(url, res)) return;
+        res.writeHead(404);
+        res.end();
+      });
+      server.once("error", reject);
+      server.listen(47321, "127.0.0.1", () => resolve());
+    });
+  }
   createWindow();
 
   app.on("activate", () => {
@@ -783,6 +841,139 @@ ipcMain.handle("app:log", (_event, message) => {
 
 ipcMain.handle("app:version", () => app.getVersion());
 
+ipcMain.handle("app:asset-origin", () => "http://127.0.0.1:47321");
+
+ipcMain.handle("fs:remove-dir", async (_event, input) => {
+  const root = String(input?.root || "");
+  const folder = String(input?.folder || "").trim();
+  if (!root || !folder || folder === "." || folder === "..") return { ok: false, error: "Не указана папка" };
+  try {
+    const target = safeJoin(root, folder);
+    if (path.resolve(target) === path.resolve(root)) return { ok: false, error: "Нельзя удалить корень хранилища" };
+    await fs.rm(target, { recursive: true, force: true });
+    return { ok: true };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : "Не удалось удалить папку" };
+  }
+});
+
+const chatQueues = new Map();
+
+function queueChat(key, job) {
+  const prev = chatQueues.get(key) || Promise.resolve();
+  const next = prev.then(job, job);
+  chatQueues.set(key, next.then(() => undefined, () => undefined));
+  return next;
+}
+
+async function writeAtomic(file, text) {
+  const tmp = `${file}.tmp`;
+  await fs.writeFile(tmp, text, "utf8");
+  try {
+    await fs.rename(tmp, file);
+  } catch {
+    await fs.copyFile(tmp, file);
+    await fs.rm(tmp, { force: true });
+  }
+}
+
+function safeFileName(name) {
+  const clean = String(name || "файл").replace(/[\\/:*?"<>|]/g, "_").replace(/\s+/g, " ").trim().slice(0, 80);
+  return clean || "файл";
+}
+
+ipcMain.handle("chat:load", async (_event, root) => {
+  const base = String(root || "");
+  if (!base) return { ok: false, error: "Папка чата не задана", messages: [] };
+  let entries = [];
+  try {
+    entries = await fs.readdir(base, { withFileTypes: true });
+  } catch {
+    return { ok: true, messages: [] };
+  }
+  const messages = [];
+  for (const entry of entries) {
+    if (!entry.isDirectory()) continue;
+    try {
+      const parsed = JSON.parse(await fs.readFile(path.join(base, entry.name, "messages.json"), "utf8"));
+      if (!Array.isArray(parsed)) continue;
+      for (const item of parsed) {
+        if (item && item.id) messages.push(item);
+      }
+    } catch {
+      /* пустая переписка */
+    }
+  }
+  messages.sort((a, b) => String(a.createdAt || "").localeCompare(String(b.createdAt || "")));
+  return { ok: true, messages };
+});
+
+ipcMain.handle("chat:save", async (_event, input) => {
+  const root = String(input?.root || "");
+  const folder = String(input?.folder || "");
+  const message = input?.message;
+  if (!root || !folder || !message?.id) return { ok: false, error: "Не указан чат" };
+  try {
+    return await queueChat(path.join(root, folder), async () => {
+      const dir = safeJoin(root, folder);
+      await fs.mkdir(dir, { recursive: true });
+      const copies = [];
+      for (const file of Array.isArray(input?.files) ? input.files : []) {
+        const original = safeFileName(file?.name);
+        const stored = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}-${original}`;
+        const target = safeJoin(dir, stored);
+        if (file?.sourcePath) {
+          await fs.copyFile(String(file.sourcePath), target);
+        } else if (file?.downloadUrl) {
+          const response = await fetch(String(file.downloadUrl));
+          if (!response.ok) throw new Error("Не удалось забрать вложение");
+          await fs.writeFile(target, Buffer.from(await response.arrayBuffer()));
+        } else {
+          continue;
+        }
+        const info = await fs.stat(target);
+        copies.push({
+          id: stored,
+          name: original,
+          path: stored,
+          mime: String(file?.mime || ""),
+          size: info.size,
+        });
+      }
+      const storeFile = path.join(dir, "messages.json");
+      let list = [];
+      try {
+        const parsed = JSON.parse(await fs.readFile(storeFile, "utf8"));
+        if (Array.isArray(parsed)) list = parsed;
+      } catch {
+        list = [];
+      }
+      const storedMessage = {
+        ...message,
+        attachments: [...(Array.isArray(message.attachments) ? message.attachments : []), ...copies],
+      };
+      const index = list.findIndex((item) => item && item.id === storedMessage.id);
+      if (index >= 0) list[index] = storedMessage;
+      else list.push(storedMessage);
+      await writeAtomic(storeFile, JSON.stringify(list));
+      return { ok: true, message: storedMessage };
+    });
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : "Не удалось записать чат" };
+  }
+});
+
+ipcMain.handle("chat:open", async (_event, input) => {
+  try {
+    const name = path.basename(String(input?.name || ""));
+    const file = safeJoin(safeJoin(String(input?.root || ""), String(input?.folder || "")), name);
+    const result = await shell.openPath(file);
+    return result ? { ok: false, error: result } : { ok: true };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : "Не удалось открыть" };
+  }
+});
+
 ipcMain.handle("fs:upload-template", async (_event, input) => {
   const file = String(input?.file || "");
   const url = String(input?.url || "");
@@ -813,45 +1004,82 @@ ipcMain.handle("app:install-update", async (_event, input) => {
   const fileUrl = String(input?.url || "");
   const token = String(input?.token || "");
   if (!fileUrl) return { ok: false, error: "Нет адреса обновления" };
-  const current = process.env.PORTABLE_EXECUTABLE_FILE || process.execPath;
+  const current = process.env.PORTABLE_EXECUTABLE_FILE || "";
+  writeLog(`Обновление: portable=${current || "нет"} exec=${process.execPath}`);
+  if (!current) return { ok: false, error: "Запустите программу файлом ManagerCM.exe" };
   const folder = path.dirname(current);
   const dest = path.join(folder, "ManagerCM.update.exe");
-  writeLog(`Обновление: скачиваю в ${dest}, заменю ${current}`);
+  const previous = path.join(folder, "ManagerCM.previous.exe");
+  writeLog(`Обновление: скачиваю в ${dest}`);
   try {
     const response = await fetch(fileUrl, { headers: token ? { authorization: `Bearer ${token}` } : {} });
     if (!response.ok) {
       writeLog(`Обновление: сервер ответил ${response.status}`);
       return { ok: false, error: "Не удалось скачать обновление" };
     }
-    const data = Buffer.from(await response.arrayBuffer());
-    if (data.length < 100000) {
-      writeLog(`Обновление: файл слишком маленький (${data.length})`);
+    const out = fsSync.createWriteStream(dest);
+    if (response.body) {
+      const { Readable } = require("node:stream");
+      const { pipeline } = require("node:stream/promises");
+      await pipeline(Readable.fromWeb(response.body), out);
+    } else {
+      await fs.writeFile(dest, Buffer.from(await response.arrayBuffer()));
+    }
+    const info = await fs.stat(dest);
+    if (info.size < 100000) {
+      writeLog(`Обновление: файл слишком маленький (${info.size})`);
       return { ok: false, error: "Файл обновления повреждён" };
     }
-    await fs.writeFile(dest, data);
+    let swapped = false;
+    try {
+      await fs.rm(previous, { force: true });
+      await fs.rename(current, previous);
+      await fs.copyFile(dest, current);
+      swapped = true;
+      writeLog("Обновление: новый файл уже на месте запуска");
+    } catch (error) {
+      writeLog(`Обновление: сразу заменить не вышло (${error instanceof Error ? error.message : error})`);
+      try {
+        await fs.access(previous);
+        await fs.rename(previous, current);
+      } catch {
+        /* старое имя свободно или предыдущий файл уже на месте */
+      }
+    }
     const bat = path.join(require("node:os").tmpdir(), "cm-update.bat");
     const log = path.join(folder, "connection.log");
-    const script = [
-      "@echo off",
-      "setlocal enabledelayedexpansion",
-      "set tries=0",
-      ":again",
-      "timeout /t 1 /nobreak >nul",
-      `copy /y "${dest}" "${current}" >> "${log}" 2>&1`,
-      "if not errorlevel 1 goto done",
-      "set /a tries+=1",
-      "if !tries! lss 20 goto again",
-      `echo %date% %time%  Обновление: не удалось заменить ${current} >> "${log}"`,
-      "exit /b 1",
-      ":done",
-      `del /f /q "${dest}"`,
-      `echo %date% %time%  Обновление установлено: ${current} >> "${log}"`,
-      `start "" "${current}"`,
-    ].join("\r\n");
+    const script = swapped
+      ? [
+          "@echo off",
+          "timeout /t 3 /nobreak >nul",
+          `del /f /q "${previous}"`,
+          `del /f /q "${dest}"`,
+          `echo %date% %time%  Обновление установлено: ${current} >> "${log}"`,
+          `start "" "${current}"`,
+        ].join("\r\n")
+      : [
+          "@echo off",
+          "setlocal enabledelayedexpansion",
+          "set tries=0",
+          ":again",
+          "timeout /t 1 /nobreak >nul",
+          `copy /y "${dest}" "${current}" >> "${log}" 2>&1`,
+          "if not errorlevel 1 goto done",
+          "set /a tries+=1",
+          "if !tries! lss 40 goto again",
+          `echo %date% %time%  Обновление: не удалось заменить ${current} >> "${log}"`,
+          "exit /b 1",
+          ":done",
+          `del /f /q "${dest}"`,
+          `echo %date% %time%  Обновление установлено: ${current} >> "${log}"`,
+          `start "" "${current}"`,
+        ].join("\r\n");
     await fs.writeFile(bat, script, "utf8");
-    spawn("cmd.exe", ["/c", bat], { detached: true, stdio: "ignore", windowsHide: true }).unref();
-    writeLog("Обновление скачано, программа закроется для замены файла");
-    setTimeout(() => app.quit(), 400);
+    const vbs = path.join(require("node:os").tmpdir(), "cm-update.vbs");
+    await fs.writeFile(vbs, `CreateObject("Wscript.Shell").Run "cmd /c ""${bat.replace(/"/g, '""')}""", 0, False\r\n`, "utf8");
+    spawn("wscript.exe", ["//B", vbs], { detached: true, stdio: "ignore", windowsHide: true }).unref();
+    writeLog("Обновление скачано, программа закроется");
+    setTimeout(() => app.quit(), 800);
     return { ok: true };
   } catch (error) {
     const message = error instanceof Error ? error.message : "Не удалось установить";

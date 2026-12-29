@@ -1,8 +1,15 @@
-const { contextBridge, ipcRenderer } = require("electron");
+const { contextBridge, ipcRenderer, webUtils } = require("electron");
 
 contextBridge.exposeInMainWorld("electronAPI", {
   pickProgram: () => ipcRenderer.invoke("app:pick-program"),
   pickFile: () => ipcRenderer.invoke("app:pick-file"),
+  filePath: (file) => {
+    try {
+      return webUtils.getPathForFile(file);
+    } catch {
+      return "";
+    }
+  },
   openInApp: (input) => ipcRenderer.invoke("app:open", input),
   openDefault: (file) => ipcRenderer.invoke("app:open-default", file),
   exportPhotoshop: (program) => ipcRenderer.invoke("ps:export", program),
@@ -19,12 +26,17 @@ contextBridge.exposeInMainWorld("electronAPI", {
   getVersion: () => ipcRenderer.invoke("app:version"),
   log: (message) => ipcRenderer.invoke("app:log", String(message ?? "")),
   installUpdate: (input) => ipcRenderer.invoke("app:install-update", input),
+  assetOrigin: () => ipcRenderer.invoke("app:asset-origin"),
   pickDirectory: () => ipcRenderer.invoke("fs:pick-directory"),
   checkDirectory: (path) => ipcRenderer.invoke("fs:check-directory", path),
   moveFolder: (input) => ipcRenderer.invoke("fs:move-folder", input),
+  removeDir: (input) => ipcRenderer.invoke("fs:remove-dir", input),
   writeTree: (input) => ipcRenderer.invoke("fs:write-tree", input),
   uploadTemplate: (input) => ipcRenderer.invoke("fs:upload-template", input),
   listDir: (input) => ipcRenderer.invoke("fs:list-dir", input),
   scanProjects: (root) => ipcRenderer.invoke("fs:scan-projects", root),
   copyVersion: (input) => ipcRenderer.invoke("fs:copy-version", input),
+  loadChat: (root) => ipcRenderer.invoke("chat:load", root),
+  saveChat: (input) => ipcRenderer.invoke("chat:save", input),
+  openChatFile: (input) => ipcRenderer.invoke("chat:open", input),
 });

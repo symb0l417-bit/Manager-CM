@@ -1,9 +1,9 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { format } from "date-fns";
 import { Paperclip, Pencil, Send, X } from "lucide-react";
 import { formatSmart } from "@/lib/format";
 import { can } from "@/lib/access";
-import { chatFileSrc, uploadChatFile } from "@/lib/remote";
+import { chatAssetUrl, chatFolder, localFilePath, openChatFile } from "@/lib/fs";
 import { useSessionUser, useStudio } from "@/lib/store";
 import type { ChatAttachment, ChatMessage, Person, Tone } from "@/lib/types";
 import { cn } from "@/lib/cn";
@@ -83,6 +83,7 @@ export function ChatView() {
     })
     .sort((a, b) => (b.last?.createdAt ?? "").localeCompare(a.last?.createdAt ?? ""));
   const peer = peers.find((item) => item.person.id === peerId)?.person ?? peers[0]?.person;
+  const folder = peer ? chatFolder(user.name, peer.name) : "";
   const thread = messages
     .filter(
       (item) =>
@@ -160,7 +161,7 @@ export function ChatView() {
                         )}
                         {item.text && <p className="text-sm whitespace-pre-wrap">{item.text}</p>}
                         {(item.attachments ?? []).map((file) => (
-                          <Attachment key={file.id} file={file} mine={mine} />
+                          <Attachment key={file.id} file={file} root={chatPath} folder={folder} mine={mine} />
                         ))}
                         {item.projectId && (
                           <button
@@ -219,21 +220,22 @@ export function ChatView() {
                   return;
                 }
                 if (!text.trim() && files.length === 0) return;
-                const pending = files;
                 const body = text;
                 const replyId = reply?.id;
-                setBusy(true);
-                void Promise.all(pending.map((file) => uploadChatFile(file)))
-                  .then((attachments) => {
-                    sendMessage(peer.id, body, undefined, attachments, replyId);
-                    setText("");
-                    setFiles([]);
-                    setReply(null);
-                  })
-                  .catch((error: unknown) => {
-                    pushToast(error instanceof Error ? error.message : "Не удалось отправить файл");
-                  })
-                  .finally(() => setBusy(false));
+                const pending = files.map((file) => ({
+                  name: file.name,
+                  mime: file.type,
+                  size: file.size,
+                  sourcePath: localFilePath(file),
+                }));
+                if (pending.some((file) => !file.sourcePath)) {
+                  pushToast("Не удалось прочитать файл");
+                  return;
+                }
+                sendMessage(peer.id, body, undefined, pending, replyId);
+                setText("");
+                setFiles([]);
+                setReply(null);
               }}
             >
               {(reply || editing) && (
@@ -332,14 +334,30 @@ function Avatar({ person, small }: { person: Person; small?: boolean }) {
   );
 }
 
-function Attachment({ file, mine }: { file: ChatAttachment; mine: boolean }) {
-  const src = chatFileSrc(file.path, file.name);
-  if (file.mime.startsWith("image/")) {
+function Attachment({ file, root, folder, mine }: { file: ChatAttachment; root: string; folder: string; mine: boolean }) {
+  const [src, setSrc] = useState("");
+  useEffect(() => {
+    if (!file.path || file.path.startsWith("/api/") || !folder) return;
+    let live = true;
+    void chatAssetUrl(root, folder, file.path).then((value) => {
+      if (live) setSrc(value);
+    });
+    return () => {
+      live = false;
+    };
+  }, [file.path, root, folder]);
+  if (file.mime.startsWith("image/") && src) {
     return <img src={src} alt={file.name} className="mt-2 max-h-48 rounded-xl object-cover" />;
   }
   return (
-    <a href={src} download={file.name} className={cn("mt-1 block truncate text-sm underline", mine ? "text-bg" : "text-ink")}>
+    <button
+      type="button"
+      className={cn("mt-1 block max-w-full truncate text-left text-sm underline", mine ? "text-bg" : "text-ink")}
+      onClick={() => {
+        if (file.path && !file.path.startsWith("/api/")) void openChatFile(root, folder, file.path);
+      }}
+    >
       {file.name}
-    </a>
+    </button>
   );
 }

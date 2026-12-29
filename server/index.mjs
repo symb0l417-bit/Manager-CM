@@ -1,4 +1,4 @@
-import { createReadStream } from "node:fs";
+import { createReadStream, createWriteStream } from "node:fs";
 import { createServer } from "node:http";
 import { randomBytes } from "node:crypto";
 import { mkdir, readFile, readdir, rename, rm, stat, writeFile, copyFile, cp } from "node:fs/promises";
@@ -212,8 +212,6 @@ function upgradeDefaultAdmin() {
 async function save() {
   await mkdir(dir, { recursive: true });
   db.projects = withoutEmbeddedCovers(db.projects);
-  const messages = Array.isArray(db.messages) ? db.messages : [];
-  await writeChat(messages);
   const payload = JSON.stringify({ ...db, messages: [] });
   const tmp = `${dataFile}.tmp`;
   await writeFile(tmp, payload);
@@ -253,7 +251,7 @@ function send(res, status, body) {
   res.writeHead(status, {
     "content-type": "application/json; charset=utf-8",
     "access-control-allow-origin": "*",
-    "access-control-allow-headers": "content-type, authorization",
+    "access-control-allow-headers": "content-type, authorization, x-app-version, x-file-name, x-type-id",
     "access-control-allow-methods": "GET, POST, PUT, OPTIONS",
   });
   res.end(JSON.stringify(body));
@@ -273,6 +271,31 @@ async function readJson(req) {
   }
   if (!chunks.length) return {};
   return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+}
+
+async function writeStream(req, file, limit) {
+  const out = createWriteStream(file);
+  let size = 0;
+  try {
+    for await (const chunk of req) {
+      size += chunk.length;
+      if (size > limit) {
+        const error = new Error("Файл слишком большой");
+        error.status = 413;
+        throw error;
+      }
+      if (!out.write(chunk)) await new Promise((resolve) => out.once("drain", resolve));
+    }
+    await new Promise((resolve, reject) => {
+      out.on("error", reject);
+      out.end(resolve);
+    });
+  } catch (error) {
+    out.destroy();
+    await rm(file, { force: true });
+    throw error;
+  }
+  return size;
 }
 
 const server = createServer(async (req, res) => {
@@ -312,17 +335,28 @@ const server = createServer(async (req, res) => {
 
     if (req.method === "GET" && url.pathname === "/api/update/file") {
       if (!user) return send(res, 401, { error: "Нужен вход" });
-      const file = path.join(filesRoot(), "updates", "ManagerCM.exe");
-      const legacy = path.join(dir, "updates", "ManagerCM.exe");
-      const data = await readFirst([file, legacy]);
-      if (!data) return send(res, 404, { error: "Обновление не загружено" });
-        res.writeHead(200, {
-          "content-type": "application/octet-stream",
-          "content-length": data.length,
-          "access-control-allow-origin": "*",
-        });
-        res.end(data);
-        return;
+      const candidates = [path.join(filesRoot(), "updates", "ManagerCM.exe"), path.join(dir, "updates", "ManagerCM.exe")];
+      let file = "";
+      for (const candidate of candidates) {
+        try {
+          const info = await stat(candidate);
+          if (info.isFile() && info.size > 0) {
+            file = candidate;
+            break;
+          }
+        } catch {
+          /* next */
+        }
+      }
+      if (!file) return send(res, 404, { error: "Обновление не загружено" });
+      const info = await stat(file);
+      res.writeHead(200, {
+        "content-type": "application/octet-stream",
+        "content-length": info.size,
+        "access-control-allow-origin": "*",
+      });
+      createReadStream(file).pipe(res);
+      return;
     }
 
     if (req.method === "POST" && url.pathname === "/api/login") {
@@ -434,16 +468,21 @@ const server = createServer(async (req, res) => {
       if (!allows(user, "update.upload")) return send(res, 403, { error: "Нет права загружать обновление" });
       const version = String(req.headers["x-app-version"] || "").trim();
       if (!version) return send(res, 400, { error: "Нет версии" });
-      const chunks = [];
-      let size = 0;
-      for await (const chunk of req) {
-        size += chunk.length;
-        if (size > 400 * 1024 * 1024) return send(res, 413, { error: "Файл больше 400 МБ" });
-        chunks.push(chunk);
-      }
       const folder = path.join(filesRoot(), "updates");
       await mkdir(folder, { recursive: true });
-      await writeFile(path.join(folder, "ManagerCM.exe"), Buffer.concat(chunks));
+      const dest = path.join(folder, "ManagerCM.exe");
+      const part = `${dest}.part`;
+      const size = await writeStream(req, part, 800 * 1024 * 1024);
+      if (!size) {
+        await rm(part, { force: true });
+        return send(res, 400, { error: "Пустой файл" });
+      }
+      try {
+        await rename(part, dest);
+      } catch {
+        await copyFile(part, dest);
+        await rm(part, { force: true });
+      }
       const meta = { version, size, at: new Date().toISOString() };
       await writeFile(path.join(folder, "version.json"), JSON.stringify(meta));
       return send(res, 200, meta);
@@ -668,6 +707,7 @@ function applyOp(op, user) {
   }
   const buckets = ["people", "vaults", "types", "projects", "messages"];
   if (!op || !buckets.includes(op.bucket) || (op.kind !== "put" && op.kind !== "del")) return null;
+  if (op.bucket === "messages") return null;
   if (op.bucket === "types" && !allows(user, "type.edit")) return null;
   if (op.bucket === "vaults" && !allows(user, "vault.edit")) return null;
   if (op.bucket === "messages" && !allows(user, "chat.send")) return null;
@@ -748,6 +788,9 @@ function sharedSettings(settings) {
 
 await load();
 await relocateStorage("", "");
+server.requestTimeout = 0;
+server.headersTimeout = 0;
+server.timeout = 0;
 server.listen(port, "0.0.0.0", () => {
   console.log(`Менеджер ЦМ сервер: http://0.0.0.0:${port}`);
   console.log(`Данные: ${dataFile}`);

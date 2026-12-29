@@ -22,8 +22,7 @@ const SECTIONS = [
   { id: "team", label: "Команда" },
   { id: "roles", label: "Роли" },
   { id: "canvas", label: "Холст Photoshop" },
-  { id: "server", label: "Сервер" },
-  { id: "updates", label: "Обновление" },
+  { id: "network", label: "Сеть" },
 ] as const;
 
 export function SettingsView() {
@@ -51,7 +50,7 @@ export function SettingsView() {
     });
   }, []);
   useEffect(() => {
-    if (section !== "updates") return;
+    if (section !== "network") return;
     void fetchUpdateInfo()
       .then((info) => setRemoteUpdate(info))
       .catch(() => setRemoteUpdate(null));
@@ -62,7 +61,7 @@ export function SettingsView() {
   const canUpload = can(user, settings.roles, "update.upload");
   const sections = SECTIONS.filter((item) => {
     if (item.id === "roles") return editUsers;
-    if (item.id === "folders" || item.id === "programs" || item.id === "covers" || item.id === "canvas" || item.id === "server") return admin;
+    if (item.id === "folders" || item.id === "programs" || item.id === "covers" || item.id === "canvas") return admin;
     return true;
   });
   const sample = applyPattern(
@@ -513,83 +512,82 @@ export function SettingsView() {
           </div>
         )}
 
-        {section === "server" && (
-          <div>
-            <h2 className="font-semibold">Сервер команды</h2>
-            <div className="mt-3 flex gap-2">
-              <input
-                className={fieldClass}
-                value={serverUrl}
-                placeholder="http://192.168.1.10:8787"
-                onChange={(event) => setUrl(event.target.value)}
-              />
-              <Button variant="soft" className="shrink-0" onClick={() => void connectServer(serverUrl)}>
-                Сохранить
-              </Button>
-              <Button
-                variant="soft"
-                className="shrink-0"
-                disabled={checking}
-                onClick={() => {
-                  setChecking(true);
-                  void pingServer(serverUrl)
-                    .then(() => useStudio.getState().pushToast("Соединение есть"))
-                    .catch((error: unknown) => {
-                      useStudio.getState().pushToast(error instanceof Error ? error.message : "Нет соединения");
-                    })
-                    .finally(() => setChecking(false));
-                }}
-              >
-                {checking ? "Проверяю…" : "Проверить соединение"}
-              </Button>
-            </div>
-          </div>
-        )}
-
-        {section === "updates" && (
-          <div>
-            <h2 className="font-semibold">Обновление</h2>
-            <p className="mt-3 text-sm">Установлена {installed}</p>
-            <p className="mt-1 text-sm font-semibold">
-              {remoteUpdate === undefined
-                ? "Проверяю сервер…"
-                : remoteUpdate === null
-                  ? "Сервер не ответил"
-                  : remoteUpdate.version
-                    ? `На сервере ${remoteUpdate.version}${remoteUpdate.size ? `, ${Math.max(1, Math.round(remoteUpdate.size / 1024 / 1024))} МБ` : ""}`
-                    : "На сервере нет обновления"}
-            </p>
-            {canUpload ? (
-              <form
-                className="mt-4 grid gap-3"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  if (!packageFile || !release.trim()) return;
-                  setBusy(true);
-                  void uploadUpdate(packageFile, release.trim())
-                    .then(() => {
-                      setPackageFile(null);
-                      setRemoteUpdate((current) => ({ version: release.trim(), size: packageFile.size || current?.size || 0 }));
-                      useStudio.getState().pushToast(`Версия ${release.trim()} загружена`);
-                    })
-                    .catch((error: unknown) => {
-                      useStudio.getState().pushToast(error instanceof Error ? error.message : "Не удалось загрузить");
-                    })
-                    .finally(() => setBusy(false));
-                }}
-              >
-                <input className={fieldClass} value={release} placeholder="0.2.1" onChange={(event) => setRelease(event.target.value)} />
+        {section === "network" && (
+          <div className="grid gap-8">
+            <div>
+              <h2 className="font-semibold">Сервер</h2>
+              <div className="mt-3 flex gap-2">
                 <input
                   className={fieldClass}
-                  type="file"
-                  accept=".exe,application/octet-stream"
-                  onChange={(event) => setPackageFile(event.target.files?.[0] ?? null)}
+                  value={serverUrl}
+                  placeholder="http://192.168.1.10:8787"
+                  onChange={(event) => setUrl(event.target.value)}
                 />
-                <Button type="submit" disabled={busy || !packageFile || !release.trim()}>
-                  {busy ? "Загружаю…" : "Загрузить на сервер"}
+                <Button variant="soft" className="shrink-0" onClick={() => void connectServer(serverUrl)}>
+                  Сохранить
                 </Button>
-              </form>
-            ) : null}
+                <Button
+                  variant="soft"
+                  className="shrink-0"
+                  disabled={checking}
+                  onClick={() => {
+                    setChecking(true);
+                    void pingServer(serverUrl)
+                      .then(() => useStudio.getState().pushToast("Соединение есть"))
+                      .catch((error: unknown) => {
+                        useStudio.getState().pushToast(error instanceof Error ? error.message : "Нет соединения");
+                      })
+                      .finally(() => setChecking(false));
+                  }}
+                >
+                  {checking ? "Проверяю…" : "Проверить соединение"}
+                </Button>
+              </div>
+            </div>
+            <div>
+              <h2 className="font-semibold">Обновление</h2>
+              <p className="mt-3 text-sm">Установлена {installed}</p>
+              <p className="mt-1 text-sm font-semibold">
+                {remoteUpdate === undefined
+                  ? "Проверяю сервер…"
+                  : remoteUpdate === null
+                    ? "Сервер не ответил"
+                    : remoteUpdate.version
+                      ? `На сервере ${remoteUpdate.version}${remoteUpdate.size ? `, ${Math.max(1, Math.round(remoteUpdate.size / 1024 / 1024))} МБ` : ""}`
+                      : "На сервере нет обновления"}
+              </p>
+              {canUpload ? (
+                <form
+                  className="mt-4 grid gap-3"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    if (!packageFile || !release.trim()) return;
+                    setBusy(true);
+                    void uploadUpdate(packageFile, release.trim())
+                      .then(() => {
+                        setPackageFile(null);
+                        setRemoteUpdate((current) => ({ version: release.trim(), size: packageFile.size || current?.size || 0 }));
+                        useStudio.getState().pushToast(`Версия ${release.trim()} загружена`);
+                      })
+                      .catch((error: unknown) => {
+                        useStudio.getState().pushToast(error instanceof Error ? error.message : "Не удалось загрузить");
+                      })
+                      .finally(() => setBusy(false));
+                  }}
+                >
+                  <input className={fieldClass} value={release} placeholder="0.3.6" onChange={(event) => setRelease(event.target.value)} />
+                  <input
+                    className={fieldClass}
+                    type="file"
+                    accept=".exe,application/octet-stream"
+                    onChange={(event) => setPackageFile(event.target.files?.[0] ?? null)}
+                  />
+                  <Button type="submit" disabled={busy || !packageFile || !release.trim()}>
+                    {busy ? "Загружаю…" : "Загрузить на сервер"}
+                  </Button>
+                </form>
+              ) : null}
+            </div>
           </div>
         )}
       </div>

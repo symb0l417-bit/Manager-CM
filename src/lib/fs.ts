@@ -1,4 +1,5 @@
 import { getServerUrl, getToken } from "@/lib/remote";
+import type { ChatMessage } from "@/lib/types";
 
 export type TreeFile = { relative: string; content: string; copyFrom?: string; downloadUrl?: string };
 
@@ -47,6 +48,17 @@ type ElectronFs = {
   onMoveProgress?: (callback: (data: { percent: number; label: string }) => void) => () => void;
   getVersion?: () => Promise<string>;
   installUpdate?: (input: { url: string; token: string }) => Promise<{ ok: boolean; error?: string }>;
+  assetOrigin?: () => Promise<string>;
+  filePath?: (file: File) => string;
+  removeDir?: (input: { root: string; folder: string }) => Promise<{ ok: boolean; error?: string }>;
+  loadChat?: (root: string) => Promise<{ ok: boolean; error?: string; messages: ChatMessage[] }>;
+  saveChat?: (input: {
+    root: string;
+    folder: string;
+    message: ChatMessage;
+    files?: { name?: string; mime?: string; sourcePath?: string; downloadUrl?: string }[];
+  }) => Promise<{ ok: boolean; error?: string; message?: ChatMessage }>;
+  openChatFile?: (input: { root: string; folder: string; name: string }) => Promise<{ ok: boolean; error?: string }>;
   exportFrame?: (input: { program: string; kind: string }) => Promise<{ ok: boolean; dataUrl?: string; error?: string }>;
   pickDirectory?: () => Promise<string | null>;
   checkDirectory?: (path: string) => Promise<{ ok: boolean; error?: string }>;
@@ -186,6 +198,64 @@ export async function installUpdate(url: string, token: string) {
   const api = electron();
   if (!api?.installUpdate) return { ok: false, error: "Установка доступна в десктопной версии" };
   return api.installUpdate({ url, token });
+}
+
+export function chatFolder(a: string, b: string) {
+  const slug = (value: string) =>
+    value
+      .trim()
+      .toLocaleLowerCase("ru")
+      .replace(/[\\/:*?"<>|]/g, "")
+      .replace(/\s+/g, "-")
+      .replace(/-+/g, "-")
+      .replace(/^-|-$/g, "") || "чат";
+  return [slug(a), slug(b)].sort((left, right) => left.localeCompare(right, "ru")).join("-");
+}
+
+export function localFilePath(file: File) {
+  const api = electron();
+  if (api?.filePath) {
+    const value = api.filePath(file);
+    if (value) return value;
+  }
+  return (file as File & { path?: string }).path || "";
+}
+
+let assetOrigin = "";
+
+export async function chatAssetUrl(root: string, folder: string, name: string) {
+  if (!assetOrigin) assetOrigin = (await electron()?.assetOrigin?.()) || "http://127.0.0.1:47321";
+  const query = new URLSearchParams({ root, folder, name });
+  return `${assetOrigin}/chat-asset?${query.toString()}`;
+}
+
+export async function loadChat(root: string) {
+  const api = electron();
+  if (!api?.loadChat) return { ok: false as const, error: "Чат читается в десктопной версии", messages: [] as ChatMessage[] };
+  return api.loadChat(root);
+}
+
+export async function saveChat(input: {
+  root: string;
+  folder: string;
+  message: ChatMessage;
+  files?: { name?: string; mime?: string; sourcePath?: string; downloadUrl?: string }[];
+}) {
+  const api = electron();
+  if (!api?.saveChat) return { ok: false as const, error: "Чат пишется в десктопной версии" };
+  return api.saveChat(input);
+}
+
+export async function openChatFile(root: string, folder: string, name: string) {
+  const api = electron();
+  if (!api?.openChatFile) return { ok: false, error: "Открытие файла доступно в десктопной версии" };
+  return api.openChatFile({ root, folder, name });
+}
+
+export async function removeProjectDir(root: string, folder: string) {
+  const api = electron();
+  if (!api?.removeDir) return { ok: false, error: "Удаление папки доступно в десктопной версии" };
+  return api.removeDir({ root, folder });
 }
 
 export async function openInApp(program: string, file?: string) {
