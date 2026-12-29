@@ -928,6 +928,10 @@ ipcMain.handle("chat:save", async (_event, input) => {
           const response = await fetch(String(file.downloadUrl));
           if (!response.ok) throw new Error("Не удалось забрать вложение");
           await fs.writeFile(target, Buffer.from(await response.arrayBuffer()));
+        } else if (file?.bytes) {
+          const data = Buffer.isBuffer(file.bytes) ? file.bytes : Buffer.from(file.bytes);
+          if (!data.length) continue;
+          await fs.writeFile(target, data);
         } else {
           continue;
         }
@@ -1000,6 +1004,78 @@ ipcMain.handle("fs:upload-template", async (_event, input) => {
   }
 });
 
+ipcMain.handle("app:pick-files", async () => {
+  const result = await dialog.showOpenDialog({
+    title: "Вложения",
+    properties: ["openFile", "multiSelections"],
+  });
+  return result.canceled ? [] : result.filePaths;
+});
+
+ipcMain.handle("app:upload-update", async (_event, input) => {
+  const file = String(input?.file || "");
+  const url = String(input?.url || "");
+  const token = String(input?.token || "");
+  const version = String(input?.version || "");
+  if (!file || !url || !version) return { ok: false, error: "Не указан файл" };
+  let info;
+  try {
+    info = await fs.stat(file);
+  } catch {
+    return { ok: false, error: "Файл не найден" };
+  }
+  if (!info.isFile() || info.size < 100000) return { ok: false, error: "Это не похоже на программу" };
+  writeLog(`Обновление: отправляю ${file} (${info.size} байт), версия ${version}`);
+  try {
+    const target = new URL(url);
+    const mod = target.protocol === "https:" ? require("node:https") : require("node:http");
+    const result = await new Promise((resolve, reject) => {
+      const req = mod.request(
+        {
+          protocol: target.protocol,
+          hostname: target.hostname,
+          port: target.port,
+          path: `${target.pathname}${target.search}`,
+          method: "POST",
+          headers: {
+            authorization: token ? `Bearer ${token}` : "",
+            "content-type": "application/octet-stream",
+            "content-length": info.size,
+            "x-app-version": version,
+          },
+        },
+        (res) => {
+          const chunks = [];
+          res.on("data", (chunk) => chunks.push(chunk));
+          res.on("end", () => {
+            const text = Buffer.concat(chunks).toString("utf8");
+            let body = {};
+            try {
+              body = JSON.parse(text);
+            } catch {
+              body = {};
+            }
+            resolve({ status: res.statusCode || 0, body });
+          });
+        },
+      );
+      req.on("error", reject);
+      fsSync.createReadStream(file).on("error", reject).pipe(req);
+    });
+    if (result.status < 200 || result.status >= 300) {
+      const reason = result.body.error || `Сервер ответил ${result.status}`;
+      writeLog(`Обновление: ${reason}`);
+      return { ok: false, error: reason };
+    }
+    writeLog(`Обновление на сервере: ${result.body.version || version}`);
+    return { ok: true, version: String(result.body.version || version), size: Number(result.body.size) || info.size };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Не удалось загрузить";
+    writeLog(`Обновление: ${message}`);
+    return { ok: false, error: message };
+  }
+});
+
 ipcMain.handle("app:install-update", async (_event, input) => {
   const fileUrl = String(input?.url || "");
   const token = String(input?.token || "");
@@ -1051,7 +1127,8 @@ ipcMain.handle("app:install-update", async (_event, input) => {
     const script = swapped
       ? [
           "@echo off",
-          "timeout /t 3 /nobreak >nul",
+          "chcp 65001 >nul",
+          "ping 127.0.0.1 -n 6 >nul",
           `del /f /q "${previous}"`,
           `del /f /q "${dest}"`,
           `echo %date% %time%  Обновление установлено: ${current} >> "${log}"`,
@@ -1059,10 +1136,11 @@ ipcMain.handle("app:install-update", async (_event, input) => {
         ].join("\r\n")
       : [
           "@echo off",
+          "chcp 65001 >nul",
           "setlocal enabledelayedexpansion",
           "set tries=0",
           ":again",
-          "timeout /t 1 /nobreak >nul",
+          "ping 127.0.0.1 -n 3 >nul",
           `copy /y "${dest}" "${current}" >> "${log}" 2>&1`,
           "if not errorlevel 1 goto done",
           "set /a tries+=1",
@@ -1074,10 +1152,18 @@ ipcMain.handle("app:install-update", async (_event, input) => {
           `echo %date% %time%  Обновление установлено: ${current} >> "${log}"`,
           `start "" "${current}"`,
         ].join("\r\n");
-    await fs.writeFile(bat, script, "utf8");
+    await fs.writeFile(bat, `\uFEFF${script}`, "utf8");
     const vbs = path.join(require("node:os").tmpdir(), "cm-update.vbs");
     await fs.writeFile(vbs, `CreateObject("Wscript.Shell").Run "cmd /c ""${bat.replace(/"/g, '""')}""", 0, False\r\n`, "utf8");
-    spawn("wscript.exe", ["//B", vbs], { detached: true, stdio: "ignore", windowsHide: true }).unref();
+    const helper = spawn("wscript.exe", ["//B", vbs], { detached: true, stdio: "ignore", windowsHide: true });
+    helper.on("error", () => {
+      spawn("cmd.exe", ["/d", "/c", "start", "", "/min", "cmd.exe", "/c", bat], {
+        detached: true,
+        stdio: "ignore",
+        windowsHide: true,
+      }).unref();
+    });
+    helper.unref();
     writeLog("Обновление скачано, программа закроется");
     setTimeout(() => app.quit(), 800);
     return { ok: true };

@@ -253,6 +253,7 @@ function send(res, status, body) {
     "access-control-allow-origin": "*",
     "access-control-allow-headers": "content-type, authorization, x-app-version, x-file-name, x-type-id",
     "access-control-allow-methods": "GET, POST, PUT, OPTIONS",
+    "access-control-allow-private-network": "true",
   });
   res.end(JSON.stringify(body));
 }
@@ -468,8 +469,14 @@ const server = createServer(async (req, res) => {
       if (!allows(user, "update.upload")) return send(res, 403, { error: "Нет права загружать обновление" });
       const version = String(req.headers["x-app-version"] || "").trim();
       if (!version) return send(res, 400, { error: "Нет версии" });
-      const folder = path.join(filesRoot(), "updates");
-      await mkdir(folder, { recursive: true });
+      let folder = path.join(filesRoot(), "updates");
+      try {
+        await mkdir(folder, { recursive: true });
+      } catch (error) {
+        console.error("Папка обновлений недоступна, пишу рядом с сервером", error);
+        folder = path.join(dir, "updates");
+        await mkdir(folder, { recursive: true });
+      }
       const dest = path.join(folder, "ManagerCM.exe");
       const part = `${dest}.part`;
       const size = await writeStream(req, part, 800 * 1024 * 1024);
@@ -485,6 +492,7 @@ const server = createServer(async (req, res) => {
       }
       const meta = { version, size, at: new Date().toISOString() };
       await writeFile(path.join(folder, "version.json"), JSON.stringify(meta));
+      console.log(`Обновление ${version}: ${size} байт → ${dest}`);
       return send(res, 200, meta);
     }
 
@@ -565,7 +573,9 @@ const server = createServer(async (req, res) => {
     send(res, 404, { error: "Не найдено" });
   } catch (error) {
     const status = error && error.status === 413 ? 413 : 500;
-    if (!res.headersSent) send(res, status, { error: status === 413 ? "Запрос слишком большой" : "Ошибка сервера" });
+    const message = status === 413 ? "Запрос слишком большой" : error instanceof Error && error.message ? error.message : "Ошибка сервера";
+    console.error(error);
+    if (!res.headersSent) send(res, status, { error: message });
   }
 });
 

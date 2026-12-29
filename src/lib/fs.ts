@@ -48,6 +48,8 @@ type ElectronFs = {
   onMoveProgress?: (callback: (data: { percent: number; label: string }) => void) => () => void;
   getVersion?: () => Promise<string>;
   installUpdate?: (input: { url: string; token: string }) => Promise<{ ok: boolean; error?: string }>;
+  uploadUpdate?: (input: { file: string; url: string; token: string; version: string }) => Promise<{ ok: boolean; version?: string; size?: number; error?: string }>;
+  pickFiles?: () => Promise<string[]>;
   assetOrigin?: () => Promise<string>;
   filePath?: (file: File) => string;
   removeDir?: (input: { root: string; folder: string }) => Promise<{ ok: boolean; error?: string }>;
@@ -56,7 +58,7 @@ type ElectronFs = {
     root: string;
     folder: string;
     message: ChatMessage;
-    files?: { name?: string; mime?: string; sourcePath?: string; downloadUrl?: string }[];
+    files?: { name?: string; mime?: string; sourcePath?: string; downloadUrl?: string; bytes?: Uint8Array }[];
   }) => Promise<{ ok: boolean; error?: string; message?: ChatMessage }>;
   openChatFile?: (input: { root: string; folder: string; name: string }) => Promise<{ ok: boolean; error?: string }>;
   exportFrame?: (input: { program: string; kind: string }) => Promise<{ ok: boolean; dataUrl?: string; error?: string }>;
@@ -200,6 +202,26 @@ export async function installUpdate(url: string, token: string) {
   return api.installUpdate({ url, token });
 }
 
+export async function uploadUpdateFile(file: string, version: string) {
+  const api = electron();
+  if (!api?.uploadUpdate) return { ok: false as const, error: "Загрузка доступна в десктопной версии" };
+  const base = getServerUrl();
+  if (!base) return { ok: false as const, error: "Адрес сервера не задан" };
+  return api.uploadUpdate({ file, version, url: `${base}/api/update`, token: getToken() });
+}
+
+export async function pickAnyFile() {
+  const api = electron();
+  if (!api?.pickFile) return null;
+  return api.pickFile();
+}
+
+export async function pickChatFiles() {
+  const api = electron();
+  if (!api?.pickFiles) return [] as string[];
+  return api.pickFiles();
+}
+
 export function chatFolder(a: string, b: string) {
   const slug = (value: string) =>
     value
@@ -239,7 +261,7 @@ export async function saveChat(input: {
   root: string;
   folder: string;
   message: ChatMessage;
-  files?: { name?: string; mime?: string; sourcePath?: string; downloadUrl?: string }[];
+  files?: { name?: string; mime?: string; sourcePath?: string; downloadUrl?: string; bytes?: Uint8Array }[];
 }) {
   const api = electron();
   if (!api?.saveChat) return { ok: false as const, error: "Чат пишется в десктопной версии" };

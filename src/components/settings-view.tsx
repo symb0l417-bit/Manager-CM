@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
 import { ACCENTS, APP_META, COVER_SOURCES, applyPattern, cleanTag, collectTags, coverRulesOf, NAME_TOKENS, namingVars } from "@/lib/format";
-import { appVersion, pickProgram, pickRoot } from "@/lib/fs";
+import { appVersion, pickAnyFile, pickProgram, pickRoot, uploadUpdateFile } from "@/lib/fs";
 import { FILE_ICONS, TYPE_ICONS, defaultFileIcons, safeSvg } from "@/lib/library";
-import { getServerUrl, fetchUpdateInfo, pingServer, uploadUpdate } from "@/lib/remote";
+import { getServerUrl, fetchUpdateInfo, pingServer } from "@/lib/remote";
 import { ACCESS, USER_ACCESS, can } from "@/lib/access";
 import { useSessionUser, useStudio } from "@/lib/store";
 import type { CoverRule, CoverSourceId, ExtraProgram, RoleDef } from "@/lib/types";
@@ -37,7 +37,7 @@ export function SettingsView() {
   const [programPath, setProgramPath] = useState("");
   const [iconExt, setIconExt] = useState("");
   const [release, setRelease] = useState("");
-  const [packageFile, setPackageFile] = useState<File | null>(null);
+  const [packagePath, setPackagePath] = useState("");
   const [busy, setBusy] = useState(false);
   const [checking, setChecking] = useState(false);
   const [installed, setInstalled] = useState(APP_VERSION);
@@ -561,13 +561,17 @@ export function SettingsView() {
                   className="mt-4 grid gap-3"
                   onSubmit={(event) => {
                     event.preventDefault();
-                    if (!packageFile || !release.trim()) return;
+                    if (!packagePath || !release.trim()) return;
                     setBusy(true);
-                    void uploadUpdate(packageFile, release.trim())
-                      .then(() => {
-                        setPackageFile(null);
-                        setRemoteUpdate((current) => ({ version: release.trim(), size: packageFile.size || current?.size || 0 }));
-                        useStudio.getState().pushToast(`Версия ${release.trim()} загружена`);
+                    void uploadUpdateFile(packagePath, release.trim())
+                      .then((result) => {
+                        if (!result.ok) {
+                          useStudio.getState().pushToast(result.error || "Не удалось загрузить");
+                          return;
+                        }
+                        setPackagePath("");
+                        setRemoteUpdate({ version: result.version || release.trim(), size: result.size || 0 });
+                        useStudio.getState().pushToast(`Версия ${result.version || release.trim()} загружена`);
                       })
                       .catch((error: unknown) => {
                         useStudio.getState().pushToast(error instanceof Error ? error.message : "Не удалось загрузить");
@@ -575,14 +579,19 @@ export function SettingsView() {
                       .finally(() => setBusy(false));
                   }}
                 >
-                  <input className={fieldClass} value={release} placeholder="0.3.6" onChange={(event) => setRelease(event.target.value)} />
-                  <input
-                    className={fieldClass}
-                    type="file"
-                    accept=".exe,application/octet-stream"
-                    onChange={(event) => setPackageFile(event.target.files?.[0] ?? null)}
-                  />
-                  <Button type="submit" disabled={busy || !packageFile || !release.trim()}>
+                  <input className={fieldClass} value={release} placeholder="0.3.7" onChange={(event) => setRelease(event.target.value)} />
+                  <Button
+                    type="button"
+                    variant="soft"
+                    onClick={() => {
+                      void pickAnyFile().then((file) => {
+                        if (file) setPackagePath(file);
+                      });
+                    }}
+                  >
+                    {packagePath ? packagePath.split(/[\\/]/).pop() : "Выбрать файл"}
+                  </Button>
+                  <Button type="submit" disabled={busy || !packagePath || !release.trim()}>
                     {busy ? "Загружаю…" : "Загрузить на сервер"}
                   </Button>
                 </form>

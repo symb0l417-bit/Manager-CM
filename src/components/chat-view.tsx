@@ -1,9 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { format } from "date-fns";
 import { Paperclip, Pencil, Send, X } from "lucide-react";
 import { formatSmart } from "@/lib/format";
 import { can } from "@/lib/access";
-import { chatAssetUrl, chatFolder, localFilePath, openChatFile } from "@/lib/fs";
+import { chatAssetUrl, chatFolder, openChatFile, pickChatFiles } from "@/lib/fs";
 import { useSessionUser, useStudio } from "@/lib/store";
 import type { ChatAttachment, ChatMessage, Person, Tone } from "@/lib/types";
 import { cn } from "@/lib/cn";
@@ -33,6 +33,16 @@ function when(iso: string) {
   return formatSmart(iso);
 }
 
+function mimeOf(name: string) {
+  const ext = name.split(".").pop()?.toLowerCase() ?? "";
+  if (ext === "png") return "image/png";
+  if (ext === "jpg" || ext === "jpeg") return "image/jpeg";
+  if (ext === "gif") return "image/gif";
+  if (ext === "webp") return "image/webp";
+  if (ext === "bmp") return "image/bmp";
+  return "";
+}
+
 function previewOf(message: ChatMessage | undefined, projects: { id: string; name: string }[]) {
   if (!message) return "Нет сообщений";
   if (message.text.trim()) return message.text.replace(/\s+/g, " ");
@@ -55,11 +65,9 @@ export function ChatView() {
   const maySend = Boolean(user && can(user, roles, "chat.send"));
   const [peerId, setPeerId] = useState("");
   const [text, setText] = useState("");
-  const [files, setFiles] = useState<File[]>([]);
-  const [busy, setBusy] = useState(false);
+  const [files, setFiles] = useState<{ name: string; sourcePath: string; mime: string }[]>([]);
   const [reply, setReply] = useState<ChatMessage | null>(null);
   const [editing, setEditing] = useState<ChatMessage | null>(null);
-  const fileRef = useRef<HTMLInputElement>(null);
   if (!user) return null;
   if (!chatPath?.trim()) {
     return (
@@ -224,9 +232,8 @@ export function ChatView() {
                 const replyId = reply?.id;
                 const pending = files.map((file) => ({
                   name: file.name,
-                  mime: file.type,
-                  size: file.size,
-                  sourcePath: localFilePath(file),
+                  mime: file.mime,
+                  sourcePath: file.sourcePath,
                 }));
                 if (pending.some((file) => !file.sourcePath)) {
                   pushToast("Не удалось прочитать файл");
@@ -256,23 +263,21 @@ export function ChatView() {
                 </div>
               )}
               <div className="flex items-end gap-2">
-                <input
-                  ref={fileRef}
-                  type="file"
-                  multiple
-                  className="sr-only"
-                  onChange={(event) => {
-                    const picked = Array.from(event.target.files ?? []);
-                    event.target.value = "";
-                    if (picked.length) setFiles((current) => [...current, ...picked].slice(0, 8));
-                  }}
-                />
                 <button
                   type="button"
                   aria-label="Вложение"
                   disabled={Boolean(editing)}
                   className="grid size-11 shrink-0 place-items-center rounded-full bg-surface-2 disabled:opacity-40"
-                  onClick={() => fileRef.current?.click()}
+                  onClick={() => {
+                    void pickChatFiles().then((picked) => {
+                      if (!picked.length) return;
+                      const next = picked.map((sourcePath) => {
+                        const name = sourcePath.split(/[\\/]/).pop() || "файл";
+                        return { name, sourcePath, mime: mimeOf(name) };
+                      });
+                      setFiles((current) => [...current, ...next].slice(0, 8));
+                    });
+                  }}
                 >
                   <Paperclip className="size-4" strokeWidth={1.75} />
                 </button>
@@ -302,7 +307,7 @@ export function ChatView() {
                 <button
                   type="submit"
                   aria-label="Отправить"
-                  disabled={busy || (!text.trim() && files.length === 0)}
+                  disabled={!text.trim() && files.length === 0}
                   className="grid size-11 shrink-0 place-items-center rounded-full bg-ink text-bg disabled:opacity-40"
                 >
                   <Send className="size-4" strokeWidth={1.75} />

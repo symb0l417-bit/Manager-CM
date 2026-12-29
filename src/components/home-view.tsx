@@ -128,11 +128,11 @@ export function HomeView() {
                   onClick={() => setDetail(project.id)}
                   className="flex items-center gap-3 rounded-3xl border border-line bg-surface p-2 text-left"
                 >
-                  <div className="size-16 overflow-hidden rounded-2xl bg-surface-2">
+                  <div className="relative size-16 shrink-0 overflow-hidden rounded-2xl bg-surface-2">
                     {project.cover ? (
-                      <img src={coverSrc(project.cover)} alt="" className="h-full w-full object-cover" />
+                      <img src={coverSrc(project.cover)} alt="" className="absolute inset-0 h-full w-full object-cover" />
                     ) : (
-                      <Mountains />
+                      <Mountains className="absolute inset-0" />
                     )}
                   </div>
                   <span className="min-w-0 flex-1">

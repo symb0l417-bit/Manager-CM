@@ -191,7 +191,7 @@ export type StudioState = Data & {
     toId: string,
     text: string,
     projectId?: string,
-    attachments?: { name: string; mime?: string; size?: number; sourcePath?: string }[],
+    attachments?: { name: string; mime?: string; size?: number; sourcePath?: string; bytes?: Uint8Array }[],
     replyTo?: string,
   ) => void;
   editMessage: (id: string, text: string) => void;
@@ -678,7 +678,12 @@ export const useStudio = create<StudioState>()(
             root,
             folder: chatFolder(user.name, peer.name),
             message,
-            files: files.map((file) => ({ name: file.name, mime: file.mime, sourcePath: file.sourcePath })),
+            files: files.map((file) => ({
+              name: file.name,
+              mime: file.mime,
+              sourcePath: file.sourcePath,
+              bytes: file.bytes,
+            })),
           });
           if (!saved.ok || !saved.message) {
             get().pushToast(saved.error ?? "Не удалось записать сообщение");
