@@ -71,7 +71,7 @@ export function ProjectCard({ project }: { project: Project }) {
         onClick={() => (selecting ? toggleSelected(project.id) : setDetail(project.id))}
         className="block w-full text-left"
       >
-        <div className="relative aspect-[16/9] bg-surface-2">
+        <div className="cover-zoom relative aspect-[16/9] overflow-hidden bg-surface-2">
           {project.cover ? (
             <img src={coverSrc(project.cover)} alt={project.name} className="h-full w-full object-cover" draggable={false} />
           ) : (
@@ -175,7 +175,7 @@ export function ProjectRow({ project }: { project: Project }) {
       type="button"
       onClick={() => (selecting ? toggleSelected(project.id) : setDetail(project.id))}
       className={cn(
-        "flex w-full items-center gap-3 rounded-3xl border border-line bg-surface p-2 text-left",
+        "row-hover flex w-full items-center gap-3 rounded-3xl border border-line bg-surface p-2 text-left",
         selected && "bg-sky-soft ring-2 ring-inset ring-sky",
       )}
     >

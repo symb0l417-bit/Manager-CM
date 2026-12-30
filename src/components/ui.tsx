@@ -26,7 +26,7 @@ export function Button({
     <button
       type={type}
       className={cn(
-        "inline-flex items-center justify-center gap-2 rounded-full font-semibold transition-transform disabled:opacity-50",
+        "ui-press inline-flex items-center justify-center gap-2 rounded-full font-semibold disabled:opacity-50",
         size === "md" ? "h-11 px-4 text-sm" : "h-9 px-3 text-sm",
         variant === "primary" && "bg-ink text-bg",
         variant === "soft" && "bg-surface-2 text-ink",
@@ -51,7 +51,7 @@ export function IconButton({
       aria-label={label}
       title={label}
       className={cn(
-        "grid size-11 shrink-0 place-items-center rounded-full text-ink hover:bg-surface-2",
+        "ui-press grid size-11 shrink-0 place-items-center rounded-full text-ink hover:bg-surface-2",
         className,
       )}
       {...props}
@@ -254,7 +254,7 @@ export function EmptyState({
   action?: ReactNode;
 }) {
   return (
-    <div className="rounded-3xl border border-dashed border-line px-6 py-14 text-center">
+    <div className="anim-rise rounded-3xl border border-dashed border-line px-6 py-14 text-center">
       <p className="text-lg font-semibold">{title}</p>
       <p className="mx-auto mt-1 max-w-sm text-sm text-pretty text-muted">{text}</p>
       {action && <div className="mt-4">{action}</div>}

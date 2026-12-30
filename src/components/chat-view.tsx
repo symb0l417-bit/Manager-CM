@@ -253,10 +253,10 @@ export function ChatView() {
                 const project = item.projectId ? projects.find((entry) => entry.id === item.projectId) : undefined;
                 const quoted = item.replyTo ? thread.find((entry) => entry.id === item.replyTo) : undefined;
                 return (
-                  <div key={item.id} id={`msg-${item.id}`} className={cn("group flex items-end gap-2", mine ? "justify-end" : "justify-start")}>
+                  <div key={item.id} id={`msg-${item.id}`} className={cn("msg-in group flex items-end gap-2", mine ? "mine justify-end" : "justify-start")}>
                     {!mine && <Avatar person={peer} small />}
                     <div className={cn("max-w-[min(32rem,80%)]", mine && "order-first")}>
-                      <div className={cn("rounded-3xl px-3.5 py-2.5", mine ? "rounded-br-lg bg-ink text-bg" : "rounded-bl-lg bg-surface-2")}>
+                      <div className={cn("rounded-3xl px-3.5 py-2.5 shadow-soft", mine ? "rounded-br-lg bg-ink text-bg" : "rounded-bl-lg bg-surface-2")}>
                         {item.replyTo && (
                           <button
                             type="button"

@@ -115,13 +115,13 @@ export function HomeView() {
             }
           />
         ) : layout === "list" ? (
-          <div className="grid gap-2">
+          <div className="stagger grid gap-2">
             {visible.map((project) => (
               <ProjectRow key={project.id} project={project} />
             ))}
           </div>
         ) : (
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
+          <div className="stagger grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
             {visible.map((project, index) => (
               <div key={project.id} className="anim-rise" style={{ animationDelay: `${index * 40}ms` }}>
                 <ProjectCard project={project} />
@@ -236,7 +236,7 @@ function DueCalendar({ projects }: { projects: Project[] }) {
           const key = `${year}-${String(month + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
           const due = projects.filter((project) => (project.dueAt || "").slice(0, 10) === key);
           return (
-            <div key={key} className={cn("min-h-20 rounded-2xl bg-surface p-1.5 text-left", key === today && "ring-1 ring-sky")}>
+            <div key={key} className={cn("cal-day min-h-20 rounded-2xl bg-surface p-1.5 text-left", key === today && "ring-1 ring-sky")}>
               <div className="text-xs font-semibold">{day}</div>
               {due.slice(0, 2).map((project) => {
                 const late = key < today && project.status !== "done";

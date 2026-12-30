@@ -52,14 +52,15 @@ export function Sidebar() {
               key={item.id}
               type="button"
               onClick={() => setView(item.id)}
+              aria-current={active ? "page" : undefined}
               className={cn(
-                "flex w-full flex-col items-center gap-1 rounded-2xl px-1 py-2 text-xs font-medium transition-colors relative",
+                "nav-item relative flex w-full flex-col items-center gap-1 rounded-2xl px-1 py-2 text-xs font-medium",
                 active ? "bg-sky-soft text-ink" : "text-muted hover:bg-surface-2 hover:text-ink",
               )}
             >
-              <Icon className="size-5" strokeWidth={1.75} aria-hidden="true" />
+              <Icon className="nav-icon size-5" strokeWidth={1.75} aria-hidden="true" />
               {item.id === "chat" && unread > 0 && (
-                <span className="absolute top-1 right-3 grid h-4 min-w-4 place-items-center rounded-full bg-ink px-1 text-[10px] font-semibold text-bg">
+                <span className="badge-pop absolute top-1 right-3 grid h-4 min-w-4 place-items-center rounded-full bg-ink px-1 text-[10px] font-semibold text-bg">
                   {unread > 9 ? "9+" : unread}
                 </span>
               )}
@@ -125,7 +126,8 @@ export function MobileNav() {
             type="button"
             aria-label={item.label}
             onClick={() => setView(item.id)}
-            className="flex h-16 flex-1 items-center justify-center"
+            aria-current={active ? "page" : undefined}
+            className="nav-item flex h-16 flex-1 items-center justify-center"
           >
             <span
               className={cn(
@@ -133,9 +135,9 @@ export function MobileNav() {
                 active ? "bg-sky-soft text-ink" : "text-muted",
               )}
             >
-              <Icon className="size-5" strokeWidth={1.75} />
+              <Icon className="nav-icon size-5" strokeWidth={1.75} />
               {item.id === "chat" && unread > 0 && (
-                <span className="absolute -top-1 -right-1 grid h-4 min-w-4 place-items-center rounded-full bg-ink px-1 text-[10px] font-semibold text-bg">
+                <span className="badge-pop absolute -top-1 -right-1 grid h-4 min-w-4 place-items-center rounded-full bg-ink px-1 text-[10px] font-semibold text-bg">
                   {unread > 9 ? "9+" : unread}
                 </span>
               )}

@@ -37,7 +37,7 @@ export function Topbar() {
   const visibleVaults = user ? vaults.filter((vault) => canSeeVault(user, vault, roles)) : [];
 
   return (
-    <header className="min-w-0 border-b border-line px-4 py-3 md:px-6">
+    <header className="desk-bar sticky top-0 z-20 min-w-0 border-b border-line px-4 py-3 md:px-6">
       <div className="flex items-center gap-2">
         <label className="relative min-w-0 flex-1">
           <span className="sr-only">Поиск</span>

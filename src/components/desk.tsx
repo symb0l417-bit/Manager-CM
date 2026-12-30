@@ -259,7 +259,7 @@ export function Desk() {
             {updatePercent !== null && (
               <div className="mt-4">
                 <div className="h-2 overflow-hidden rounded-full bg-surface-2">
-                  <div className="h-full rounded-full bg-sky" style={{ width: `${Math.max(4, Math.min(100, updatePercent))}%` }} />
+                  <div className="progress-fill h-full rounded-full bg-sky" style={{ width: `${Math.max(4, Math.min(100, updatePercent))}%` }} />
                 </div>
                 <p className="mt-2 text-sm tabular-nums text-muted">{Math.round(updatePercent)}%</p>
               </div>
@@ -289,19 +289,34 @@ export function Desk() {
         </div>
       )}
       {transfer && (
-        <div className="z-modal fixed inset-0 grid place-items-center bg-ink/45 px-4">
+        <div className="z-modal fixed inset-0 grid place-items-center bg-ink-fixed/45 px-4">
           <div className="w-full max-w-sm rounded-3xl bg-surface p-6 text-ink shadow-soft">
             <div className="flex items-center gap-3">
               <span className="size-4 animate-spin rounded-full border-2 border-line border-t-ink" />
               <p className="font-semibold">{transfer.label}</p>
             </div>
             <div className="mt-4 h-2 overflow-hidden rounded-full bg-surface-2">
-              <div className="h-full rounded-full bg-sky transition-all" style={{ width: `${Math.max(4, Math.min(100, transfer.percent))}%` }} />
+              <div className="progress-fill h-full rounded-full bg-sky" style={{ width: `${Math.max(4, Math.min(100, transfer.percent))}%` }} />
             </div>
             <p className="mt-2 text-sm tabular-nums text-muted">{Math.round(transfer.percent)}%</p>
           </div>
         </div>
       )}
+      <Toasts />
+    </div>
+  );
+}
+
+function Toasts() {
+  const toasts = useStudio((state) => state.toasts);
+  if (!toasts.length) return null;
+  return (
+    <div className="z-toast pointer-events-none fixed top-4 right-4 grid w-[min(22rem,calc(100vw-2rem))] gap-2">
+      {toasts.map((toast) => (
+        <div key={toast.id} className="anim-toast rounded-2xl bg-ink px-4 py-3 text-sm text-bg shadow-soft">
+          {toast.text}
+        </div>
+      ))}
     </div>
   );
 }

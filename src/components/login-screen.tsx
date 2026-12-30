@@ -80,7 +80,7 @@ export function LoginScreen() {
         </section>
         <section className="flex items-center px-5 py-10 sm:px-10">
           <form
-            className="mx-auto w-full max-w-md"
+            className="anim-rise mx-auto w-full max-w-md"
             onSubmit={(event) => {
               event.preventDefault();
               submit();

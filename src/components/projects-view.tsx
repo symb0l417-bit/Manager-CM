@@ -64,13 +64,13 @@ export function ProjectsView() {
           }
         />
       ) : layout === "grid" ? (
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
+        <div className="stagger grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
           {projects.map((project) => (
             <ProjectCard key={project.id} project={project} />
           ))}
         </div>
       ) : (
-        <div className="grid gap-2">
+        <div className="stagger grid gap-2">
           {projects.map((project) => (
             <ProjectRow key={project.id} project={project} />
           ))}
