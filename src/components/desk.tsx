@@ -233,7 +233,7 @@ export function Desk() {
                 aria-label="Группа выбранных"
                 className="h-9 max-w-40 rounded-full bg-white/15 px-3 text-sm"
                 defaultValue=""
-                disabled={!can(user, roles, "project.edit")}
+                disabled={!can(user, roles, "project.groups")}
                 onChange={(event) => {
                   const groupId = event.target.value;
                   if (!groupId) return;

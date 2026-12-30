@@ -53,6 +53,36 @@ function filesRoot() {
   return storagePathOf(db.settings?.filesPath) || dir;
 }
 
+async function findInstruction() {
+  const folders = [path.join(filesRoot(), "instruction"), path.join(dir, "instruction")];
+  for (const folder of folders) {
+    try {
+      const info = await stat(path.join(folder, "file"));
+      if (!info.isFile() || info.size <= 0) continue;
+      let meta = { name: "instruction", size: info.size, at: "" };
+      try {
+        const parsed = JSON.parse(await readFile(path.join(folder, "meta.json"), "utf8"));
+        meta = {
+          name: String(parsed.name || "instruction").slice(0, 120),
+          size: Number(parsed.size) || info.size,
+          at: String(parsed.at || ""),
+        };
+      } catch {
+        /* meta is optional */
+      }
+      return { file: path.join(folder, "file"), meta };
+    } catch {
+      /* next folder */
+    }
+  }
+  return null;
+}
+
+async function readInstructionMeta() {
+  const found = await findInstruction();
+  return found?.meta ?? { name: "", size: 0, at: "" };
+}
+
 function chatBundle(files, chat) {
   if (chat) return { message: path.join(chat, "messages.json"), files: path.join(chat, "files") };
   const root = files || dir;
@@ -502,6 +532,62 @@ const server = createServer(async (req, res) => {
       return send(res, 200, meta);
     }
 
+    if (req.method === "GET" && url.pathname === "/api/instruction") {
+      const meta = await readInstructionMeta();
+      return send(res, 200, meta);
+    }
+
+    if (req.method === "GET" && url.pathname === "/api/instruction/file") {
+      const found = await findInstruction();
+      if (!found) return send(res, 404, { error: "Инструкция ещё не загружена" });
+      const info = await stat(found.file);
+      const name = found.meta.name || "instruction";
+      res.writeHead(200, {
+        "content-type": "application/octet-stream",
+        "content-length": info.size,
+        "content-disposition": `attachment; filename*=UTF-8''${encodeURIComponent(name)}`,
+        "access-control-allow-origin": "*",
+        "access-control-expose-headers": "content-disposition",
+      });
+      createReadStream(found.file).pipe(res);
+      return;
+    }
+
+    if (req.method === "POST" && url.pathname === "/api/instruction") {
+      if (!allows(user, "instruction.upload")) return send(res, 403, { error: "Нет права загружать инструкцию" });
+      let rawName = "instruction";
+      try {
+        rawName = decodeURIComponent(String(req.headers["x-file-name"] || "instruction"));
+      } catch {
+        rawName = "instruction";
+      }
+      const name = rawName.replace(/[\\/:*?"<>|]/g, "_").replace(/[\r\n]/g, "").slice(0, 120) || "instruction";
+      let folder = path.join(filesRoot(), "instruction");
+      try {
+        await mkdir(folder, { recursive: true });
+      } catch (error) {
+        console.error("Папка инструкции недоступна, пишу рядом с сервером", error);
+        folder = path.join(dir, "instruction");
+        await mkdir(folder, { recursive: true });
+      }
+      const dest = path.join(folder, "file");
+      const part = `${dest}.part`;
+      const size = await writeStream(req, part, 40 * 1024 * 1024);
+      if (!size) {
+        await rm(part, { force: true });
+        return send(res, 400, { error: "Пустой файл" });
+      }
+      try {
+        await rename(part, dest);
+      } catch {
+        await copyFile(part, dest);
+        await rm(part, { force: true });
+      }
+      const meta = { name, size, at: new Date().toISOString() };
+      await writeFile(path.join(folder, "meta.json"), JSON.stringify(meta));
+      return send(res, 200, meta);
+    }
+
     if (req.method === "POST" && url.pathname === "/api/templates") {
       if (!allows(user, "type.edit")) return send(res, 403, { error: "Нет права менять типы" });
       const id = String(req.headers["x-type-id"] || "").replace(/[^\w-]/g, "").slice(0, 80);
@@ -640,7 +726,26 @@ const USER_ACCESS = [
   "project.archive",
   "comment.write",
   "chat.send",
+  "board.team",
 ];
+
+const ACCESS_KEYS = [
+  "tab.home", "tab.projects", "tab.files", "tab.chat", "tab.storage", "tab.settings",
+  "project.create", "project.edit", "project.type", "project.groups", "project.working", "project.cover", "project.version", "project.duplicate",
+  "project.archive", "project.move", "project.delete", "comment.write", "comment.delete",
+  "chat.send", "chat.moderate", "board.team", "board.moderate",
+  "vault.edit", "vault.import", "vault.delete",
+  "settings.folders", "settings.programs", "program.add", "settings.covers", "settings.tags", "settings.icons", "settings.canvas",
+  "type.edit", "user.edit", "role.edit", "update.upload", "instruction.upload", "settings.edit",
+];
+
+const IMPLIED = {
+  "settings.edit": ["settings.folders", "settings.programs", "program.add", "settings.covers", "settings.tags", "settings.icons", "settings.canvas", "instruction.upload", "role.edit"],
+  "project.edit": ["project.type", "project.groups", "project.working", "project.cover", "project.version"],
+  "project.create": ["project.duplicate"],
+  "vault.edit": ["vault.import", "vault.delete"],
+  "user.edit": ["role.edit"],
+};
 
 function allows(tokenUser, key) {
   if (!tokenUser) return false;
@@ -649,17 +754,13 @@ function allows(tokenUser, key) {
   const roles = Array.isArray(db.settings?.roles) ? db.settings.roles : [];
   const custom = roles.find((item) => item && item.id === person.role);
   const list = Array.isArray(custom?.access) ? custom.access : person.role === "user" ? USER_ACCESS : [];
-  return list.includes(key);
+  if (list.includes(key)) return true;
+  return Object.entries(IMPLIED).some(([parent, kids]) => kids.includes(key) && list.includes(parent));
 }
 
 function cleanRoles(list) {
   if (!Array.isArray(list)) return [];
-  const keys = new Set([
-    "tab.home", "tab.projects", "tab.files", "tab.chat", "tab.storage", "tab.settings",
-    "project.create", "project.edit", "project.delete", "project.archive", "project.move",
-    "comment.write", "comment.delete", "chat.send", "vault.edit", "type.edit", "user.edit",
-    "settings.edit", "update.upload",
-  ]);
+  const keys = new Set(ACCESS_KEYS);
   const out = [];
   for (const item of list) {
     if (!item || typeof item !== "object") continue;
@@ -701,22 +802,89 @@ function applyOp(op, user) {
     if (!allows(user, "settings.edit")) {
       const next = { ...previous, ...keepLocal };
       let changed = false;
-      if (Array.isArray(op.value.tagCatalog)) {
-        next.tagCatalog = cleanTagList([...(previous.tagCatalog || []), ...op.value.tagCatalog]);
+      const mark = () => {
         changed = true;
+      };
+      if (allows(user, "settings.folders")) {
+        if (typeof op.value.folderPattern === "string") {
+          next.folderPattern = op.value.folderPattern;
+          mark();
+        }
+        if (typeof op.value.archivePath === "string") {
+          next.archivePath = op.value.archivePath.trim();
+          mark();
+        }
+        if (typeof op.value.filesPath === "string" && op.value.filesPath.trim()) {
+          next.filesPath = op.value.filesPath.trim();
+          mark();
+        }
+        if (typeof op.value.chatPath === "string" && op.value.chatPath.trim()) {
+          next.chatPath = op.value.chatPath.trim();
+          mark();
+        }
+        if (typeof op.value.openOnCreate === "boolean") {
+          next.openOnCreate = op.value.openOnCreate;
+          mark();
+        }
       }
-      if (allows(user, "user.edit") && Array.isArray(op.value.roles)) {
+      if (allows(user, "settings.programs")) {
+        if (op.value.appEnabled && typeof op.value.appEnabled === "object") {
+          next.appEnabled = op.value.appEnabled;
+          mark();
+        }
+        if (Array.isArray(op.value.workExtOrder)) {
+          next.workExtOrder = op.value.workExtOrder;
+          mark();
+        }
+      }
+      if (allows(user, "program.add") && Array.isArray(op.value.extraPrograms)) {
+        next.extraPrograms = op.value.extraPrograms;
+        mark();
+      }
+      if (allows(user, "settings.covers") && Array.isArray(op.value.coverRules)) {
+        next.coverRules = op.value.coverRules;
+        mark();
+      }
+      if (allows(user, "settings.icons")) {
+        if (Array.isArray(op.value.icons)) {
+          next.icons = op.value.icons;
+          mark();
+        }
+        if (op.value.fileIcons && typeof op.value.fileIcons === "object") {
+          next.fileIcons = op.value.fileIcons;
+          mark();
+        }
+      }
+      if (allows(user, "settings.canvas")) {
+        if (Array.isArray(op.value.canvasPresets)) {
+          next.canvasPresets = op.value.canvasPresets;
+          mark();
+        }
+        if (typeof op.value.canvasPresetId === "string") {
+          next.canvasPresetId = op.value.canvasPresetId;
+          mark();
+        }
+      }
+      if (Array.isArray(op.value.tagCatalog)) {
+        next.tagCatalog = allows(user, "settings.tags")
+          ? cleanTagList(op.value.tagCatalog)
+          : cleanTagList([...(previous.tagCatalog || []), ...op.value.tagCatalog]);
+        mark();
+      }
+      if ((allows(user, "role.edit") || allows(user, "user.edit")) && Array.isArray(op.value.roles)) {
         next.roles = cleanRoles(op.value.roles);
-        changed = true;
+        mark();
       }
       if (allows(user, "user.edit") && Array.isArray(op.value.groups)) {
         next.groups = cleanGroups(op.value.groups);
-        changed = true;
+        mark();
       }
       if (!changed) return null;
-      next.archivePath = previous.archivePath || "";
-      next.filesPath = previous.filesPath || "";
-      next.chatPath = previous.chatPath || "";
+      if (!allows(user, "settings.folders")) {
+        next.archivePath = previous.archivePath || "";
+        next.filesPath = previous.filesPath || "";
+        next.chatPath = previous.chatPath || "";
+      }
       db.settings = next;
       return { kind: "put", bucket: "settings", id: "settings", value: sharedSettings(db.settings) };
     }
@@ -745,7 +913,10 @@ function applyOp(op, user) {
   if (!op || !buckets.includes(op.bucket) || (op.kind !== "put" && op.kind !== "del")) return null;
   if (op.bucket === "messages") return null;
   if (op.bucket === "types" && !allows(user, "type.edit")) return null;
-  if (op.bucket === "vaults" && !allows(user, "vault.edit")) return null;
+  if (op.bucket === "vaults") {
+    const key = op.kind === "del" ? "vault.delete" : "vault.edit";
+    if (!allows(user, key)) return null;
+  }
   if (op.bucket === "messages" && !allows(user, "chat.send")) return null;
   const id = String(op.id || "");
   if (!id) return null;
@@ -766,7 +937,8 @@ function applyOp(op, user) {
     }
     if (op.bucket === "notes") {
       const prev = db.notes.find((item) => item && item.id === id);
-      if (prev && prev.userId !== user.id && user.role !== "admin") return null;
+      if (!prev && !allows(user, "board.team")) return null;
+      if (prev && prev.userId !== user.id && !allows(user, "board.moderate")) return null;
     }
     db[op.bucket] = db[op.bucket].filter((item) => item && item.id !== id);
     return { kind: "del", bucket: op.bucket, id };
@@ -799,7 +971,8 @@ function applyOp(op, user) {
   }
   if (op.bucket === "notes") {
     const prev = (db.notes || []).find((item) => item && item.id === id);
-    if (prev && prev.userId !== user.id && user.role !== "admin") return null;
+    if (!prev && !allows(user, "board.team")) return null;
+    if (prev && prev.userId !== user.id && !allows(user, "board.moderate")) return null;
     const text = String(value.text || "").trim().slice(0, 280);
     const day = String(value.day || "").slice(0, 10);
     if (!text || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return null;

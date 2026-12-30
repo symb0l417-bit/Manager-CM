@@ -221,6 +221,7 @@ function DueCalendar({ projects }: { projects: Project[] }) {
   const team = useStudio((state) => state.notes);
   const people = useStudio((state) => state.people);
   const groups = useStudio((state) => state.settings.groups) ?? [];
+  const roles = useStudio((state) => state.settings.roles);
   const sessionId = useStudio((state) => state.sessionUserId);
   const me = useSessionUser();
   const addBoardItem = useStudio((state) => state.addBoardItem);
@@ -259,6 +260,8 @@ function DueCalendar({ projects }: { projects: Project[] }) {
   const items = [...local, ...visibleTeam].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   const picked = items.filter((item) => occursOn(item, selected));
   const assignable = me?.role === "admin" ? groups : groups.filter((group) => group.memberIds.includes(me?.id || ""));
+  const teamAllowed = can(me, roles, "board.team");
+  const canModerate = can(me, roles, "board.moderate");
   const dayForForm = editingId ? anchor : selected;
   function beginEdit(item: BoardItem) {
     setEditingId(item.id);
@@ -439,9 +442,9 @@ function DueCalendar({ projects }: { projects: Project[] }) {
                   <option value="task">Задача</option>
                   <option value="note">Заметка</option>
                 </select>
-                <select className={selectClass} value={scope} onChange={(event) => setScope(event.target.value as BoardItem["scope"])}>
+                <select className={selectClass} value={teamAllowed ? scope : "local"} onChange={(event) => setScope(event.target.value as BoardItem["scope"])}>
                   <option value="local">Лично</option>
-                  <option value="team">Команда</option>
+                  {teamAllowed && <option value="team">Команда</option>}
                 </select>
                 {kind === "task" && (
                   <input
@@ -607,12 +610,12 @@ function DueCalendar({ projects }: { projects: Project[] }) {
             </DayColumn>
             <DayColumn title="Заметки" tone="bg-lilac" empty="Нет заметок">
               {picked.filter((item) => item.kind === "note").map((item) => (
-                <DayRow key={item.id} item={item} day={selected} people={people} groups={groups} sessionId={sessionId} admin={me?.role === "admin"} onToggle={toggleBoardItem} onEdit={beginEdit} onRemove={removeBoardItem} />
+                <DayRow key={item.id} item={item} day={selected} people={people} groups={groups} sessionId={sessionId} admin={canModerate} onToggle={toggleBoardItem} onEdit={beginEdit} onRemove={removeBoardItem} />
               ))}
             </DayColumn>
             <DayColumn title="Задачи" tone="bg-sky" empty="Нет задач">
               {picked.filter((item) => item.kind === "task").map((item) => (
-                <DayRow key={item.id} item={item} day={selected} people={people} groups={groups} sessionId={sessionId} admin={me?.role === "admin"} onToggle={toggleBoardItem} onEdit={beginEdit} onRemove={removeBoardItem} />
+                <DayRow key={item.id} item={item} day={selected} people={people} groups={groups} sessionId={sessionId} admin={canModerate} onToggle={toggleBoardItem} onEdit={beginEdit} onRemove={removeBoardItem} />
               ))}
             </DayColumn>
           </div>

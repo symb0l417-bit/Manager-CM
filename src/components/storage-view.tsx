@@ -15,6 +15,8 @@ export function StorageView() {
   const roles = useStudio((state) => state.settings.roles);
   if (!user) return null;
   const manage = can(user, roles, "vault.edit");
+  const canImport = can(user, roles, "vault.import");
+  const canDelete = can(user, roles, "vault.delete");
   const mine = vaults.filter((vault) => manage || (!vault.disabled && vault.memberIds.includes(user.id)) || canSeeVault(user, vault, roles));
 
   return (
@@ -48,17 +50,24 @@ export function StorageView() {
                       <h2 className="mt-1 truncate text-xl font-semibold">{vault.name}</h2>
                       {vault.disabled && <p className="mt-1 text-sm text-danger">Отключено</p>}
                     </div>
-                    {manage && (
+                    {(manage || canImport || canDelete) && (
                       <div className="flex gap-2">
+                        {canImport && (
                         <Button variant="soft" size="sm" onClick={() => setModal({ kind: "import", vaultId: vault.id })}>
                           Импорт
                         </Button>
+                        )}
+                        {manage && (
                         <Button variant="soft" size="sm" onClick={() => disableVault(vault.id)}>
                           {vault.disabled ? "Включить" : "Отключить"}
                         </Button>
+                        )}
+                        {manage && (
                         <Button variant="soft" size="sm" onClick={() => setModal({ kind: "vault", vaultId: vault.id })}>
                           Изменить
                         </Button>
+                        )}
+                        {canDelete && (
                         <Button
                           variant="danger"
                           size="sm"
@@ -70,6 +79,7 @@ export function StorageView() {
                         >
                           Удалить
                         </Button>
+                        )}
                       </div>
                     )}
                   </div>

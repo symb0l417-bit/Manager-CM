@@ -207,3 +207,50 @@ export async function uploadUpdate(file: File, version: string) {
   if (!response.ok) throw new Error(body.error || "Не удалось загрузить обновление");
   return body as { version: string };
 }
+
+export async function fetchInstruction() {
+  const body = (await request("/api/instruction")) as { name?: string; size?: number; at?: string };
+  return { name: String(body.name || ""), size: Number(body.size) || 0, at: String(body.at || "") };
+}
+
+export async function uploadInstruction(file: File) {
+  const base = getServerUrl();
+  if (!base) throw new Error("Адрес сервера не задан");
+  const token = getToken();
+  const response = await fetch(`${base}/api/instruction`, {
+    method: "POST",
+    headers: {
+      ...(token ? { authorization: `Bearer ${token}` } : {}),
+      "content-type": "application/octet-stream",
+      "x-file-name": encodeURIComponent(file.name || "instruction"),
+    },
+    body: file,
+  });
+  const body = (await response.json().catch(() => ({}))) as { error?: string; name?: string; size?: number; at?: string };
+  if (!response.ok) throw new Error(body.error || "Сервер не принял файл");
+  return { name: String(body.name || file.name), size: Number(body.size) || file.size, at: String(body.at || "") };
+}
+
+export async function downloadInstruction() {
+  const base = getServerUrl();
+  if (!base) throw new Error("Адрес сервера не задан");
+  const token = getToken();
+  const response = await fetch(`${base}/api/instruction/file`, {
+    headers: token ? { authorization: `Bearer ${token}` } : {},
+  });
+  if (!response.ok) {
+    const body = (await response.json().catch(() => ({}))) as { error?: string };
+    throw new Error(body.error || "Не удалось скачать");
+  }
+  const blob = await response.blob();
+  const header = response.headers.get("content-disposition") || "";
+  const match = header.match(/filename\*=UTF-8''([^;]+)/i);
+  const name = match ? decodeURIComponent(match[1]) : "instruction";
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(blob);
+  link.download = name;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1500);
+}

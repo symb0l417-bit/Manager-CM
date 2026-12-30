@@ -100,7 +100,7 @@ function DrawerBody({ projectId }: { projectId: string }) {
             type="button"
             className="relative block aspect-video w-full overflow-hidden rounded-3xl bg-surface-2"
             title="Сменить обложку"
-            onClick={() => setModal({ kind: "preview", projectId: project.id })}
+            onClick={() => allow("project.cover") && setModal({ kind: "preview", projectId: project.id })}
           >
             {project.cover ? (
               <img src={coverSrc(project.cover)} alt={project.name} className="h-full w-full object-cover" />
@@ -144,7 +144,7 @@ function DrawerBody({ projectId }: { projectId: string }) {
             <IconButton label="Открыть в менеджере файлов" onClick={() => openInFiles(project.id)}>
               <FolderOpen className="size-5" />
             </IconButton>
-            {allow("project.create") && (
+            {allow("project.duplicate") && (
               <IconButton label="Дублировать" onClick={() => duplicateProject(project.id)}>
                 <CopyPlus className="size-5" />
               </IconButton>
@@ -194,7 +194,7 @@ function DrawerBody({ projectId }: { projectId: string }) {
               <select
                 className={fieldClass}
                 value={project.typeId}
-                disabled={!allow("project.edit")}
+                disabled={!allow("project.type")}
                 onChange={(event) => updateProject(project.id, { typeId: event.target.value })}
               >
                 {types.map((item) => (
@@ -285,7 +285,7 @@ function DrawerBody({ projectId }: { projectId: string }) {
                       key={group.id}
                       type="button"
                       aria-pressed={on}
-                      disabled={!allow("project.edit")}
+                      disabled={!allow("project.groups")}
                       onClick={() =>
                         updateProject(project.id, {
                           groupIds: on ? ids.filter((id) => id !== group.id) : [...ids, group.id],
@@ -320,7 +320,7 @@ function DrawerBody({ projectId }: { projectId: string }) {
 
           <section className="mt-6">
             <h3 className="font-semibold">Версии</h3>
-            {type.versioning && allow("project.edit") ? (
+            {type.versioning && allow("project.version") ? (
               <form
                 className="mt-3 flex flex-col gap-2 sm:flex-row"
                 onSubmit={(event) => {

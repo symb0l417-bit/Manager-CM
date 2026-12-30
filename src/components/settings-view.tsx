@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { ACCENTS, APP_META, COVER_SOURCES, applyPattern, cleanTag, collectTags, coverRulesOf, NAME_TOKENS, namingVars, normalizeExt, workExtensions } from "@/lib/format";
 import { appVersion, installedPrograms, pickAnyFile, pickRoot, uploadUpdateFile } from "@/lib/fs";
 import { FILE_ICONS, TYPE_ICONS, defaultFileIcons, safeSvg } from "@/lib/library";
-import { getServerUrl, fetchUpdateInfo, pingServer } from "@/lib/remote";
+import { getServerUrl, fetchUpdateInfo, pingServer, fetchInstruction, uploadInstruction, downloadInstruction } from "@/lib/remote";
 import { ACCESS, USER_ACCESS, can } from "@/lib/access";
 import { useSessionUser, useStudio } from "@/lib/store";
 import type { CoverRule, CoverSourceId, ExtraProgram, RoleDef } from "@/lib/types";
@@ -16,6 +16,7 @@ const SECTIONS = [
   { id: "theme", label: "Тема" },
   { id: "folders", label: "Папки" },
   { id: "programs", label: "Программы" },
+  { id: "instruction", label: "Инструкция" },
   { id: "covers", label: "Обложка" },
   { id: "tags", label: "Теги" },
   { id: "templates", label: "Типы проектов" },
@@ -125,12 +126,23 @@ export function SettingsView() {
       .catch(() => setRemoteUpdate(null));
   }, [section]);
   if (!user) return null;
-  const admin = can(user, settings.roles, "settings.edit");
+  const canFolders = can(user, settings.roles, "settings.folders");
+  const canPrograms = can(user, settings.roles, "settings.programs");
+  const canAddProgram = can(user, settings.roles, "program.add");
+  const canCovers = can(user, settings.roles, "settings.covers");
+  const canTags = can(user, settings.roles, "settings.tags");
+  const canIcons = can(user, settings.roles, "settings.icons");
+  const canCanvas = can(user, settings.roles, "settings.canvas");
   const editUsers = can(user, settings.roles, "user.edit");
+  const canRoles = can(user, settings.roles, "role.edit");
   const canUpload = can(user, settings.roles, "update.upload");
+  const canInstruction = can(user, settings.roles, "instruction.upload");
   const sections = SECTIONS.filter((item) => {
-    if (item.id === "roles") return editUsers;
-    if (item.id === "folders" || item.id === "programs" || item.id === "covers" || item.id === "canvas") return admin;
+    if (item.id === "roles") return canRoles;
+    if (item.id === "folders") return canFolders;
+    if (item.id === "covers") return canCovers;
+    if (item.id === "canvas") return canCanvas;
+    if (item.id === "programs" || item.id === "instruction" || item.id === "theme" || item.id === "network") return true;
     return true;
   });
   const sample = applyPattern(
@@ -196,15 +208,15 @@ export function SettingsView() {
                 </label>
               </div>
             </div>
-            <IconSettings admin={admin} iconExt={iconExt} setIconExt={setIconExt} />
+            <IconSettings admin={canIcons} iconExt={iconExt} setIconExt={setIconExt} />
           </div>
         )}
 
         {section === "templates" && <TemplatesView embedded />}
         {section === "team" && <UsersView embedded />}
         {section === "roles" && editUsers && <RolesSettings />}
-        {section === "covers" && <CoverSettings admin={admin} />}
-        {section === "tags" && <TagSettings admin={admin} />}
+        {section === "covers" && <CoverSettings admin={canCovers} />}
+        {section === "tags" && <TagSettings admin={canTags} />}
 
         {section === "folders" && (
           <div>
@@ -212,7 +224,7 @@ export function SettingsView() {
             <input
               className={`${fieldClass} mt-3`}
               value={settings.folderPattern}
-              disabled={!admin}
+              disabled={!canFolders}
               onChange={(event) => updateSettings({ folderPattern: event.target.value })}
             />
             <div className="mt-3 flex flex-wrap gap-2">
@@ -220,7 +232,7 @@ export function SettingsView() {
                 <button
                   key={item.token}
                   type="button"
-                  disabled={!admin}
+                  disabled={!canFolders}
                   onClick={() => updateSettings({ folderPattern: `${settings.folderPattern}${item.token}` })}
                   className="rounded-full bg-surface-2 px-3 py-1 text-sm disabled:opacity-50"
                 >
@@ -236,11 +248,11 @@ export function SettingsView() {
                 <input
                   className={fieldClass}
                   value={settings.archivePath ?? ""}
-                  disabled={!admin}
+                  disabled={!canFolders}
                   placeholder="\\\\server\\archive"
                   onChange={(event) => updateSettings({ archivePath: event.target.value })}
                 />
-                {admin && (
+                {canFolders && (
                   <Button
                     variant="soft"
                     className="shrink-0"
@@ -261,11 +273,11 @@ export function SettingsView() {
                 <input
                   className={fieldClass}
                   value={settings.chatPath || settings.filesPath || ""}
-                  disabled={!admin}
+                  disabled={!canFolders}
                   placeholder="D:\\CM"
                   onChange={(event) => updateSettings({ filesPath: event.target.value, chatPath: event.target.value })}
                 />
-                {admin && (
+                {canFolders && (
                   <Button
                     variant="soft"
                     className="shrink-0"
@@ -285,7 +297,7 @@ export function SettingsView() {
               <Toggle
                 on={settings.openOnCreate}
                 label="Открывать программу"
-                onClick={() => admin && updateSettings({ openOnCreate: !settings.openOnCreate })}
+                onClick={() => canFolders && updateSettings({ openOnCreate: !settings.openOnCreate })}
               />
             </div>
           </div>
@@ -293,7 +305,7 @@ export function SettingsView() {
 
         {section === "programs" && (
           <div>
-            <h2 className="font-semibold">Программы</h2>
+            <p className="mt-2 text-sm text-muted">Путь к программе свой на каждом компьютере. Добавлять новые программы может только тот, у кого есть это право. По умолчанию это администратор.</p>
             <div className="mt-3 grid gap-4">
               {APPS.map((id) => {
                 const enabled = settings.appEnabled?.[id] !== false;
@@ -305,7 +317,7 @@ export function SettingsView() {
                         on={enabled}
                         label={`Включить ${APP_META[id].label}`}
                         onClick={() =>
-                          admin &&
+                          canPrograms &&
                           updateSettings({
                             appEnabled: { ...(settings.appEnabled ?? {}), [id]: !enabled },
                           })
@@ -313,7 +325,7 @@ export function SettingsView() {
                       />
                     </div>
                     <ProgramPick
-                      disabled={!admin || !enabled}
+                      disabled={!enabled}
                       value={settings.appPaths[id] ?? ""}
                       onPick={(picked) => updateSettings({ appPaths: { ...settings.appPaths, [id]: picked } })}
                     />
@@ -328,7 +340,7 @@ export function SettingsView() {
                   <div key={program.id} className="rounded-2xl bg-surface-2 p-3">
                     <div className="mb-2 flex items-center justify-between gap-2">
                       <span className="text-sm font-medium">{program.name} · {program.ext}</span>
-                      {admin && (
+                      {canAddProgram && (
                         <Button
                           variant="danger"
                           size="sm"
@@ -346,14 +358,14 @@ export function SettingsView() {
                       )}
                     </div>
                     <ProgramPick
-                      disabled={!admin}
+                      disabled={false}
                       value={settings.appPaths[program.id] ?? ""}
                       onPick={(picked) => updateSettings({ appPaths: { ...settings.appPaths, [program.id]: picked } })}
                     />
                   </div>
                 ))}
               </div>
-              {admin && (
+              {canAddProgram && (
                 <form
                   className="mt-4 grid gap-2"
                   onSubmit={(event) => {
@@ -387,7 +399,7 @@ export function SettingsView() {
                 </form>
               )}
             </div>
-            {admin && (
+            {canPrograms && (
               <div className="mt-6 border-t border-line pt-5">
                 <h3 className="font-semibold">Порядок рабочего файла</h3>
                 <div className="mt-3 grid gap-2">
@@ -441,6 +453,8 @@ export function SettingsView() {
           </div>
         )}
 
+        {section === "instruction" && <InstructionSettings canUpload={canInstruction} />}
+
         {section === "canvas" && (
           <div>
             <h2 className="font-semibold">Шаблоны холста Photoshop</h2>
@@ -453,14 +467,14 @@ export function SettingsView() {
                       className={`h-11 shrink-0 rounded-full px-3 text-sm ${
                         settings.canvasPresetId === preset.id ? "bg-ink text-bg" : "bg-surface-2"
                       }`}
-                      onClick={() => admin && updateSettings({ canvasPresetId: preset.id })}
+                      onClick={() => canCanvas && updateSettings({ canvasPresetId: preset.id })}
                     >
                       Основной
                     </button>
                     <input
                       className={`${fieldClass} min-w-0 flex-1`}
                       value={preset.name}
-                      disabled={!admin}
+                      disabled={!canCanvas}
                       onChange={(event) =>
                         updateSettings({
                           canvasPresets: settings.canvasPresets.map((item) =>
@@ -469,7 +483,7 @@ export function SettingsView() {
                         })
                       }
                     />
-                    {admin && (
+                    {canCanvas && (
                       <Button
                         variant="danger"
                         size="sm"
@@ -495,7 +509,7 @@ export function SettingsView() {
                         type="number"
                         min={1}
                         value={preset.width}
-                        disabled={!admin}
+                        disabled={!canCanvas}
                         onChange={(event) =>
                           updateSettings({
                             canvasPresets: settings.canvasPresets.map((item) =>
@@ -513,7 +527,7 @@ export function SettingsView() {
                         type="number"
                         min={1}
                         value={preset.height}
-                        disabled={!admin}
+                        disabled={!canCanvas}
                         onChange={(event) =>
                           updateSettings({
                             canvasPresets: settings.canvasPresets.map((item) =>
@@ -531,7 +545,7 @@ export function SettingsView() {
                         type="number"
                         min={1}
                         value={preset.dpi ?? 72}
-                        disabled={!admin}
+                        disabled={!canCanvas}
                         onChange={(event) =>
                           updateSettings({
                             canvasPresets: settings.canvasPresets.map((item) =>
@@ -544,7 +558,7 @@ export function SettingsView() {
                   </div>
                 </div>
               ))}
-              {admin && (
+              {canCanvas && (
                 <Button
                   variant="soft"
                   onClick={() =>
@@ -655,6 +669,76 @@ export function SettingsView() {
   );
 }
 
+function InstructionSettings({ canUpload }: { canUpload: boolean }) {
+  const [meta, setMeta] = useState<{ name: string; size: number; at: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const pushToast = useStudio((state) => state.pushToast);
+  useEffect(() => {
+    let live = true;
+    void fetchInstruction()
+      .then((value) => {
+        if (live) setMeta(value);
+      })
+      .catch(() => {
+        if (live) setMeta({ name: "", size: 0, at: "" });
+      });
+    return () => {
+      live = false;
+    };
+  }, []);
+  const when = meta?.at ? new Date(meta.at).toLocaleString("ru-RU") : "";
+  return (
+    <div className="grid gap-3">
+      <h2 className="font-semibold">Инструкция</h2>
+      <p className="text-sm text-muted">Один файл на всю студию. Скачать может каждый, загрузить — только с правом «Загружать инструкцию».</p>
+      <p className="text-sm">
+        {meta === null
+          ? "Проверяю…"
+          : meta.size
+            ? `${meta.name}${when ? `, загружена ${when}` : ""}`
+            : "Файл ещё не загружен"}
+      </p>
+      <div className="flex flex-wrap gap-2">
+        <Button
+          type="button"
+          disabled={!meta?.size || busy}
+          onClick={() => {
+            setBusy(true);
+            void downloadInstruction()
+              .catch((error: unknown) => pushToast(error instanceof Error ? error.message : "Не удалось скачать"))
+              .finally(() => setBusy(false));
+          }}
+        >
+          Скачать
+        </Button>
+        {canUpload && (
+          <label className="inline-flex cursor-pointer items-center rounded-full bg-surface-2 px-4 py-2 text-sm font-semibold">
+            {busy ? "Загружаю…" : "Загрузить"}
+            <input
+              type="file"
+              className="sr-only"
+              disabled={busy}
+              onChange={(event) => {
+                const file = event.target.files?.[0];
+                event.target.value = "";
+                if (!file) return;
+                setBusy(true);
+                void uploadInstruction(file)
+                  .then((saved) => {
+                    setMeta(saved);
+                    pushToast("Инструкция загружена");
+                  })
+                  .catch((error: unknown) => pushToast(error instanceof Error ? error.message : "Не удалось загрузить"))
+                  .finally(() => setBusy(false));
+              }}
+            />
+          </label>
+        )}
+      </div>
+    </div>
+  );
+}
+
 function RolesSettings() {
   const settings = useStudio((state) => state.settings);
   const updateSettings = useStudio((state) => state.updateSettings);
@@ -720,7 +804,7 @@ function RolesSettings() {
           </button>
         ))}
       </div>
-      {selected === "admin" && <p className="text-sm text-muted">Полный доступ</p>}
+      {selected === "admin" && <p className="text-sm text-muted">Полный доступ ко всем функциям. Остальным ролям доступ задаётся галочками ниже: вкладки, проекты, чат, календарь, хранилища и каждый раздел настроек.</p>}
       {current && (
         <div className="grid gap-4">
           {current.id !== "user" && (

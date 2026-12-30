@@ -585,6 +585,10 @@ export const useStudio = create<StudioState>()(
           set({ boardLocal: next });
           return;
         }
+        if (!can(user, get().settings.roles, "board.team")) {
+          get().pushToast("Нет права на командные записи");
+          return;
+        }
         set({ notes: [...get().notes, { ...item, scope: "team" }] });
       },
       toggleBoardItem: (id, day) => {
@@ -612,6 +616,10 @@ export const useStudio = create<StudioState>()(
           set({ boardLocal: next });
           return;
         }
+        const user = actorOf(get());
+        const note = get().notes.find((item) => item.id === id);
+        if (!user || !note) return;
+        if (note.userId !== user.id && !can(user, get().settings.roles, "board.moderate")) return;
         set({ notes: get().notes.filter((item) => item.id !== id) });
       },
       updateBoardItem: (id, day, kind, scope, text, groupIds, rule) => {
@@ -621,8 +629,12 @@ export const useStudio = create<StudioState>()(
         const team = get().notes.find((item) => item.id === id);
         const prev = local ?? team;
         if (!user || !shaped || !prev) return;
-        if (prev.scope === "team" && prev.userId !== user.id && user.role !== "admin") {
+        if (prev.scope === "team" && prev.userId !== user.id && !can(user, get().settings.roles, "board.moderate")) {
           get().pushToast("Эту запись меняет автор");
+          return;
+        }
+        if (scope === "team" && !can(user, get().settings.roles, "board.team") && prev.scope !== "team") {
+          get().pushToast("Нет права на командные записи");
           return;
         }
         const next: BoardItem = {
@@ -654,23 +666,42 @@ export const useStudio = create<StudioState>()(
       updateSettings: (patch) => {
         const person = actorOf(get());
         if (!person) return;
-        if (person.role !== "admin") {
-          if (patch.groups && can(person, get().settings.roles, "user.edit")) {
-            set((state) => ({ settings: { ...state.settings, groups: patch.groups } }));
-            return;
-          }
-          const look: Partial<Settings> = {};
-          if (patch.theme) look.theme = patch.theme;
-          if (patch.accent) look.accent = patch.accent;
-          if (patch.customAccent) look.customAccent = patch.customAccent;
-          if (Object.keys(look).length) {
-            set((state) => ({ settings: { ...state.settings, ...look } }));
-          } else {
-            get().pushToast("Это меняет только администратор");
-          }
+        const roles = get().settings.roles;
+        const allow = (key: AccessKey) => can(person, roles, key);
+        const next: Partial<Settings> = {};
+        if (patch.theme) next.theme = patch.theme;
+        if (patch.accent) next.accent = patch.accent;
+        if ("customAccent" in patch) next.customAccent = patch.customAccent;
+        if (patch.appPaths) next.appPaths = patch.appPaths;
+        if (allow("settings.folders")) {
+          if (typeof patch.folderPattern === "string") next.folderPattern = patch.folderPattern;
+          if (typeof patch.archivePath === "string") next.archivePath = patch.archivePath;
+          if ("filesPath" in patch) next.filesPath = patch.filesPath;
+          if ("chatPath" in patch) next.chatPath = patch.chatPath;
+          if (typeof patch.openOnCreate === "boolean") next.openOnCreate = patch.openOnCreate;
+        }
+        if (allow("settings.programs")) {
+          if (patch.appEnabled) next.appEnabled = patch.appEnabled;
+          if (patch.workExtOrder) next.workExtOrder = patch.workExtOrder;
+        }
+        if (allow("program.add") && patch.extraPrograms) next.extraPrograms = patch.extraPrograms;
+        if (allow("settings.covers") && patch.coverRules) next.coverRules = patch.coverRules;
+        if (allow("settings.tags") && patch.tagCatalog) next.tagCatalog = patch.tagCatalog;
+        if (allow("settings.icons")) {
+          if (patch.icons) next.icons = patch.icons;
+          if (patch.fileIcons) next.fileIcons = patch.fileIcons;
+        }
+        if (allow("settings.canvas")) {
+          if (patch.canvasPresets) next.canvasPresets = patch.canvasPresets;
+          if (typeof patch.canvasPresetId === "string") next.canvasPresetId = patch.canvasPresetId;
+        }
+        if (allow("user.edit") && patch.groups) next.groups = patch.groups;
+        if (allow("role.edit") && patch.roles) next.roles = patch.roles;
+        if (!Object.keys(next).length) {
+          get().pushToast("Нет права менять это");
           return;
         }
-        set((state) => ({ settings: { ...state.settings, ...patch } }));
+        set((state) => ({ settings: { ...state.settings, ...next } }));
       },
       rememberTag: (raw) => {
         const clean = cleanTag(raw);
@@ -800,7 +831,17 @@ export const useStudio = create<StudioState>()(
         const project = state.projects.find((item) => item.id === id);
         const vault = state.vaults.find((item) => item.id === project?.vaultId);
         if (!user || !project || !vault || !canSeeVault(user, vault, state.settings.roles)) return;
-        if (!can(user, state.settings.roles, "project.edit")) return;
+        const roles = state.settings.roles;
+        if (patch.typeId && patch.typeId !== project.typeId && !can(user, roles, "project.type")) return;
+        if (patch.groupIds && !can(user, roles, "project.groups")) return;
+        const touchesCard = Boolean(
+          (patch.status && patch.status !== project.status) ||
+            patch.assigneeIds ||
+            "dueAt" in patch ||
+            (patch.name && patch.name.trim() && patch.name.trim() !== project.name) ||
+            patch.tags,
+        );
+        if (touchesCard && !can(user, roles, "project.edit")) return;
         const texts: string[] = [];
         if (patch.status && patch.status !== project.status) {
           texts.push(`Статус: ${statusLabel(project.status)} → ${statusLabel(patch.status)}`);
@@ -847,7 +888,13 @@ export const useStudio = create<StudioState>()(
 
       patchProjects: (ids, patch) => {
         const user = actorOf(get());
-        if (!user || !can(user, get().settings.roles, "project.edit") || ids.length === 0) return;
+        if (!user || ids.length === 0) return;
+        const roles = get().settings.roles;
+        const wantEdit = Boolean(patch.status || patch.assigneeIds);
+        const wantGroups = Boolean(patch.groupIds?.length);
+        if (wantEdit && !can(user, roles, "project.edit")) return;
+        if (wantGroups && !can(user, roles, "project.groups")) return;
+        if (!wantEdit && !wantGroups) return;
         const allow = new Set(ids);
         const names = patch.assigneeIds
           ?.map((personId) => get().people.find((person) => person.id === personId)?.name)
@@ -888,6 +935,7 @@ export const useStudio = create<StudioState>()(
       },
 
       setCover: (id, cover, source, quiet) => {
+        if (!requireAccess(get(), "project.cover")) return;
         void (async () => {
           let stored = cover;
           try {
@@ -1008,7 +1056,7 @@ export const useStudio = create<StudioState>()(
         const message = state.messages.find((item) => item.id === id);
         const root = sharedFilesPath(state.settings);
         if (!user || !message || !body || !root) return;
-        if (message.fromId !== user.id && user.role !== "admin") return;
+        if (message.fromId !== user.id && !can(user, state.settings.roles, "chat.moderate")) return;
         const peer = state.people.find((person) => person.id === message.toId);
         const author = state.people.find((person) => person.id === message.fromId);
         if (!peer || !author) return;
@@ -1032,7 +1080,7 @@ export const useStudio = create<StudioState>()(
         const message = state.messages.find((item) => item.id === id);
         const root = sharedFilesPath(state.settings);
         if (!user || !message || !root) return;
-        if (message.fromId !== user.id && user.role !== "admin") return;
+        if (message.fromId !== user.id && !can(user, state.settings.roles, "chat.moderate")) return;
         const peer = state.people.find((person) => person.id === message.toId);
         const author = state.people.find((person) => person.id === message.fromId);
         if (!peer || !author) return;
@@ -1086,7 +1134,7 @@ export const useStudio = create<StudioState>()(
         const project = state.projects.find((item) => item.id === id);
         const type = state.types.find((item) => item.id === project?.typeId);
         if (!project || !type) return;
-        if (!can(actorOf(state), state.settings.roles, "project.edit")) return;
+        if (!can(actorOf(state), state.settings.roles, "project.version")) return;
         if (!type.versioning) {
           get().pushToast("Версии для этого типа выключены");
           return;
@@ -1194,6 +1242,7 @@ export const useStudio = create<StudioState>()(
       },
 
       deleteVersion: (projectId, versionId) => {
+        if (!requireAccess(get(), "project.version")) return;
         set((state) => ({
           projects: state.projects.map((project) =>
             project.id === projectId
@@ -1574,7 +1623,7 @@ export const useStudio = create<StudioState>()(
       },
 
       deleteVault: (id) => {
-        if (!requireAccess(get(), "vault.edit")) return;
+        if (!requireAccess(get(), "vault.delete")) return;
         set((state) => {
           const projectIds = state.projects.filter((item) => item.vaultId === id).map((item) => item.id);
           return {
@@ -1605,6 +1654,10 @@ export const useStudio = create<StudioState>()(
       },
 
       setWorkingFile: (id, file) => {
+        if (!requireAccess(get(), "project.working")) {
+          get().pushToast("Нет права менять рабочий файл");
+          return;
+        }
         const user = actorOf(get());
         set((state) => {
           const types = withStorageType(state.types, state.settings.folderPattern);
@@ -1639,7 +1692,7 @@ export const useStudio = create<StudioState>()(
         const source = state.projects.find((item) => item.id === id);
         const vault = state.vaults.find((item) => item.id === source?.vaultId);
         if (!user || !source || !vault) return;
-        if (!can(user, state.settings.roles, "project.create")) {
+        if (!can(user, state.settings.roles, "project.duplicate")) {
           get().pushToast("Нет права создавать проекты");
           return;
         }
@@ -1983,13 +2036,25 @@ function collectOps(state: StudioState): SyncOp[] {
   }
   const user = state.people.find((person) => person.id === state.sessionUserId);
   const nextSettings = JSON.stringify(sharedSlice(state.settings));
-  if (user && can(user, state.settings.roles, "settings.edit") && nextSettings !== syncedSettings) {
+  const shareKeys: AccessKey[] = [
+    "settings.edit",
+    "settings.folders",
+    "settings.programs",
+    "program.add",
+    "settings.covers",
+    "settings.tags",
+    "settings.icons",
+    "settings.canvas",
+    "user.edit",
+    "role.edit",
+  ];
+  if (user && shareKeys.some((key) => can(user, state.settings.roles, key)) && nextSettings !== syncedSettings) {
     ops.push({ kind: "put", bucket: "settings", id: "settings", value: JSON.parse(nextSettings) as Settings });
   } else if (user) {
     const value: { tagCatalog?: string[]; roles?: Settings["roles"]; groups?: Settings["groups"] } = {};
     const added = addedTags(state.settings.tagCatalog, syncedCatalog);
     if (added.length) value.tagCatalog = added;
-    if (can(user, state.settings.roles, "user.edit")) {
+    if (can(user, state.settings.roles, "user.edit") || can(user, state.settings.roles, "role.edit")) {
       const rolesJson = JSON.stringify(state.settings.roles ?? []);
       if (rolesJson !== syncedRoles) value.roles = state.settings.roles ?? [];
       const groupsJson = JSON.stringify(state.settings.groups ?? []);
