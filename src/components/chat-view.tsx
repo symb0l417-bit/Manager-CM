@@ -75,6 +75,7 @@ export function ChatView() {
   const roles = useStudio((state) => state.settings.roles);
   const sendMessage = useStudio((state) => state.sendMessage);
   const editMessage = useStudio((state) => state.editMessage);
+  const deleteMessage = useStudio((state) => state.deleteMessage);
   const reactToMessage = useStudio((state) => state.reactToMessage);
   const pushToast = useStudio((state) => state.pushToast);
   const setDetail = useStudio((state) => state.setDetail);
@@ -84,6 +85,7 @@ export function ChatView() {
   const [files, setFiles] = useState<{ name: string; mime: string; sourcePath?: string; bytes?: Uint8Array }[]>([]);
   const [reply, setReply] = useState<ChatMessage | null>(null);
   const [editing, setEditing] = useState<ChatMessage | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
   const [emojiFor, setEmojiFor] = useState<string | null>(null);
   const [find, setFind] = useState("");
   const [dropHot, setDropHot] = useState(false);
@@ -307,7 +309,7 @@ export function ChatView() {
                           ))}
                         </div>
                       )}
-                      <div className={cn("mt-1 flex gap-2 px-1 text-xs text-muted opacity-0 transition-opacity group-hover:opacity-100", mine && "justify-end")}>
+                      <div className={cn("mt-1 flex flex-wrap gap-x-3 gap-y-1 px-1 text-xs text-muted", mine && "justify-end")}>
                         <button
                           type="button"
                           onClick={() => setEmojiFor((current) => (current === item.id ? null : item.id))}
@@ -319,21 +321,43 @@ export function ChatView() {
                           onClick={() => {
                             setReply(item);
                             setEditing(null);
+                            setConfirmDelete(null);
                           }}
                         >
                           Ответить
                         </button>
-                        {mine && (
+                        {(mine || user.role === "admin") && (
                           <button
                             type="button"
                             onClick={() => {
                               setEditing(item);
                               setReply(null);
+                              setConfirmDelete(null);
                               setText(item.text);
                               setFiles([]);
                             }}
                           >
                             Изменить
+                          </button>
+                        )}
+                        {(mine || user.role === "admin") && (
+                          <button
+                            type="button"
+                            className="text-danger"
+                            onClick={() => {
+                              if (confirmDelete !== item.id) {
+                                setConfirmDelete(item.id);
+                                return;
+                              }
+                              deleteMessage(item.id);
+                              setConfirmDelete(null);
+                              if (editing?.id === item.id) {
+                                setEditing(null);
+                                setText("");
+                              }
+                            }}
+                          >
+                            {confirmDelete === item.id ? "Точно удалить" : "Удалить"}
                           </button>
                         )}
                       </div>

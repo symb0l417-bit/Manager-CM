@@ -1176,6 +1176,30 @@ ipcMain.handle("chat:save", async (_event, input) => {
   }
 });
 
+ipcMain.handle("chat:delete", async (_event, input) => {
+  const root = String(input?.root || "");
+  const folder = String(input?.folder || "");
+  const id = String(input?.id || "");
+  if (!root || !folder || !id) return { ok: false, error: "Не указан чат" };
+  try {
+    return await queueChat(path.join(root, folder), async () => {
+      const dir = safeJoin(root, folder);
+      const storeFile = path.join(dir, "messages.json");
+      let list = [];
+      try {
+        const parsed = JSON.parse(await fs.readFile(storeFile, "utf8"));
+        if (Array.isArray(parsed)) list = parsed;
+      } catch {
+        list = [];
+      }
+      await writeAtomic(storeFile, JSON.stringify(list.filter((item) => item && item.id !== id)));
+      return { ok: true };
+    });
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : "Не удалось удалить сообщение" };
+  }
+});
+
 ipcMain.handle("chat:read", async (_event, input) => {
   const root = String(input?.root || "");
   const folder = String(input?.folder || "");

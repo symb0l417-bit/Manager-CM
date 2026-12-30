@@ -28,7 +28,7 @@ import { can, type AccessKey } from "@/lib/access";
 import { connectionLog } from "@/lib/log";
 import { seedReadCursors } from "@/lib/chat-read";
 import { createSeed } from "@/lib/seed";
-import { copyVersion, materializeProject, moveFolder, openInApp, projectFiles, readImageFile, watchMoveProgress, autoProjectCover, chatFolder, duplicateFolder, loadChat, notifyDesktop, removeProjectDir, saveChat } from "@/lib/fs";
+import { copyVersion, materializeProject, moveFolder, openInApp, projectFiles, readImageFile, watchMoveProgress, autoProjectCover, chatFolder, deleteChat, duplicateFolder, loadChat, notifyDesktop, removeProjectDir, saveChat } from "@/lib/fs";
 import { occursOn, shiftDay, taskDone } from "@/lib/board";
 import { fitCover } from "@/lib/media";
 import {
@@ -204,6 +204,15 @@ export type StudioState = Data & {
   ) => void;
   toggleBoardItem: (id: string, day?: string) => void;
   removeBoardItem: (id: string) => void;
+  updateBoardItem: (
+    id: string,
+    day: string,
+    kind: BoardItem["kind"],
+    scope: BoardItem["scope"],
+    text: string,
+    groupIds?: string[],
+    rule?: BoardRule,
+  ) => void;
   toggleTheme: () => void;
   updateSettings: (patch: Partial<Settings>) => void;
   rememberTag: (tag: string) => void;
@@ -232,6 +241,7 @@ export type StudioState = Data & {
     replyTo?: string,
   ) => void;
   editMessage: (id: string, text: string) => void;
+  deleteMessage: (id: string) => void;
   reactToMessage: (id: string, emoji: string) => void;
   addVersion: (id: string, note: string) => void;
   archiveProjects: (ids: string[]) => void;
@@ -315,6 +325,63 @@ function readLocalBoard(): BoardItem[] {
 
 function writeLocalBoard(items: BoardItem[]) {
   localStorage.setItem("cm-board", JSON.stringify(items));
+}
+
+type BoardRule = {
+  unit?: BoardItem["repeat"];
+  every?: number;
+  weekdays?: number[];
+  monthMode?: BoardItem["monthMode"];
+  until?: string;
+  count?: number;
+  time?: string;
+  reminders?: BoardReminder[];
+};
+
+function shapeBoard(
+  day: string,
+  kind: BoardItem["kind"],
+  scope: BoardItem["scope"],
+  text: string,
+  groupIds: string[] | undefined,
+  rule: BoardRule | undefined,
+) {
+  const body = text.trim().slice(0, 280);
+  if (!body || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return null;
+  const groups = scope === "team" ? (groupIds ?? []).slice(0, 12) : [];
+  const unit: BoardItem["repeat"] = kind === "task" && (rule?.unit === "day" || rule?.unit === "week" || rule?.unit === "month" || rule?.unit === "year") ? rule.unit : "";
+  const every = unit ? Math.min(99, Math.max(1, Math.round(rule?.every || 1))) : 1;
+  const weekdays = unit === "week"
+    ? [...new Set((rule?.weekdays ?? []).map((value) => Number(value)).filter((value) => value >= 0 && value <= 6))].slice(0, 7)
+    : [];
+  const monthMode: BoardItem["monthMode"] = unit === "month" && rule?.monthMode === "weekday" ? "weekday" : "date";
+  const until = unit && rule?.until && /^\d{4}-\d{2}-\d{2}$/.test(rule.until) && rule.until >= day ? rule.until : null;
+  const count = unit ? Math.min(999, Math.max(0, Math.round(rule?.count || 0))) : 0;
+  const time = kind === "task" && rule?.time && /^([01]\d|2[0-3]):[0-5]\d$/.test(rule.time) ? rule.time : null;
+  const reminders = kind === "task"
+    ? (rule?.reminders ?? [])
+        .map((item) => ({
+          amount: Math.min(999, Math.max(1, Math.round(Number(item.amount) || 0))),
+          unit: item.unit === "hour" || item.unit === "day" ? item.unit : "minute" as const,
+        }))
+        .filter((item) => item.amount > 0)
+        .slice(0, 8)
+    : [];
+  return {
+    day,
+    kind,
+    text: body,
+    time,
+    reminders,
+    repeat: unit,
+    every,
+    weekdays,
+    monthMode,
+    until,
+    count: count || null,
+    scope,
+    groupIds: groups,
+  };
 }
 
 export const useStudio = create<StudioState>()(
@@ -503,44 +570,13 @@ export const useStudio = create<StudioState>()(
       },
       addBoardItem: (day, kind, scope, text, groupIds, rule) => {
         const user = actorOf(get());
-        const body = text.trim().slice(0, 280);
-        if (!user || !body || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return;
-        const groups = scope === "team" ? (groupIds ?? []).slice(0, 12) : [];
-        const unit = kind === "task" && (rule?.unit === "day" || rule?.unit === "week" || rule?.unit === "month" || rule?.unit === "year") ? rule.unit : "";
-        const every = unit ? Math.min(99, Math.max(1, Math.round(rule?.every || 1))) : 1;
-        const weekdays = unit === "week"
-          ? [...new Set((rule?.weekdays ?? []).map((value) => Number(value)).filter((value) => value >= 0 && value <= 6))].slice(0, 7)
-          : [];
-        const monthMode = unit === "month" && rule?.monthMode === "weekday" ? "weekday" : "date";
-        const until = unit && rule?.until && /^\d{4}-\d{2}-\d{2}$/.test(rule.until) && rule.until >= day ? rule.until : null;
-        const count = unit ? Math.min(999, Math.max(0, Math.round(rule?.count || 0))) : 0;
-        const time = kind === "task" && /^([01]\d|2[0-3]):[0-5]\d$/.test(rule?.time || "") ? rule?.time : null;
-        const reminders = kind === "task"
-          ? (rule?.reminders ?? [])
-              .map((item) => ({
-                amount: Math.min(999, Math.max(1, Math.round(Number(item.amount) || 0))),
-                unit: item.unit === "hour" || item.unit === "day" ? item.unit : "minute" as const,
-              }))
-              .filter((item) => item.amount > 0)
-              .slice(0, 8)
-          : [];
+        const shaped = shapeBoard(day, kind, scope, text, groupIds, rule);
+        if (!user || !shaped) return;
         const item: BoardItem = {
           id: uid(),
-          day,
-          kind,
-          text: body,
+          ...shaped,
           done: false,
-          time,
-          reminders,
-          repeat: unit,
-          every,
-          weekdays,
-          monthMode,
-          until,
-          count: count || null,
           doneDays: [],
-          scope,
-          groupIds: groups,
           userId: user.id,
           createdAt: new Date().toISOString(),
         };
@@ -578,6 +614,36 @@ export const useStudio = create<StudioState>()(
           return;
         }
         set({ notes: get().notes.filter((item) => item.id !== id) });
+      },
+      updateBoardItem: (id, day, kind, scope, text, groupIds, rule) => {
+        const user = actorOf(get());
+        const shaped = shapeBoard(day, kind, scope, text, groupIds, rule);
+        const local = get().boardLocal.find((item) => item.id === id);
+        const team = get().notes.find((item) => item.id === id);
+        const prev = local ?? team;
+        if (!user || !shaped || !prev) return;
+        if (prev.scope === "team" && prev.userId !== user.id && user.role !== "admin") {
+          get().pushToast("Эту запись меняет автор");
+          return;
+        }
+        const next: BoardItem = {
+          ...prev,
+          ...shaped,
+          done: shaped.repeat ? false : prev.done,
+          doneDays: shaped.repeat ? prev.doneDays ?? [] : [],
+        };
+        if (scope === "local") {
+          const board = (local ? get().boardLocal.map((item) => (item.id === id ? next : item)) : [...get().boardLocal, next]).slice(-400);
+          writeLocalBoard(board);
+          set({ boardLocal: board, notes: get().notes.filter((item) => item.id !== id) });
+          return;
+        }
+        const notes = team
+          ? get().notes.map((item) => (item.id === id ? { ...next, scope: "team" as const } : item))
+          : [...get().notes, { ...next, scope: "team" as const }];
+        const board = get().boardLocal.filter((item) => item.id !== id);
+        writeLocalBoard(board);
+        set({ boardLocal: board, notes });
       },
       toggleTheme: () =>
         set((state) => ({
@@ -938,6 +1004,29 @@ export const useStudio = create<StudioState>()(
           chatFromDisk = true;
           applyingRemote = true;
           useStudio.setState((current) => ({ messages: upsertMessage(current.messages, saved.message as ChatMessage) }));
+          applyingRemote = false;
+        });
+      },
+
+      deleteMessage: (id) => {
+        const state = get();
+        const user = actorOf(state);
+        const message = state.messages.find((item) => item.id === id);
+        const root = sharedFilesPath(state.settings);
+        if (!user || !message || !root) return;
+        if (message.fromId !== user.id && user.role !== "admin") return;
+        const peer = state.people.find((person) => person.id === message.toId);
+        const author = state.people.find((person) => person.id === message.fromId);
+        if (!peer || !author) return;
+        void enqueueChat(async () => {
+          const saved = await deleteChat({ root, folder: chatFolder(author.name, peer.name), id });
+          if (!saved.ok) {
+            get().pushToast(saved.error ?? "Не удалось удалить сообщение");
+            return;
+          }
+          chatFromDisk = true;
+          applyingRemote = true;
+          useStudio.setState((current) => ({ messages: current.messages.filter((item) => item.id !== id) }));
           applyingRemote = false;
         });
       },
@@ -2350,9 +2439,11 @@ useStudio.subscribe((state, prev) => {
   }, 400);
 });
 
-setInterval(() => {
-  void flushSync(true);
-}, 5000);
+if (typeof window !== "undefined") {
+  setInterval(() => {
+    void flushSync(true);
+  }, 5000);
+}
 
 export function useSessionUser() {
   const id = useStudio((state) => state.sessionUserId);

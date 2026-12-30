@@ -235,8 +235,10 @@ function DueCalendar({ projects }: { projects: Project[] }) {
   const sessionId = useStudio((state) => state.sessionUserId);
   const me = useSessionUser();
   const addBoardItem = useStudio((state) => state.addBoardItem);
+  const updateBoardItem = useStudio((state) => state.updateBoardItem);
   const toggleBoardItem = useStudio((state) => state.toggleBoardItem);
   const removeBoardItem = useStudio((state) => state.removeBoardItem);
+  const pushToast = useStudio((state) => state.pushToast);
   const [cursor, setCursor] = useState(() => new Date());
   const [selected, setSelected] = useState("");
   const [text, setText] = useState("");
@@ -251,6 +253,8 @@ function DueCalendar({ projects }: { projects: Project[] }) {
   const [until, setUntil] = useState("");
   const [times, setTimes] = useState(10);
   const [composing, setComposing] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [anchor, setAnchor] = useState("");
   const [clock, setClock] = useState("");
   const [reminders, setReminders] = useState<BoardReminder[]>([]);
   const year = cursor.getFullYear();
@@ -266,6 +270,38 @@ function DueCalendar({ projects }: { projects: Project[] }) {
   const items = [...local, ...visibleTeam].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   const picked = items.filter((item) => occursOn(item, selected));
   const assignable = me?.role === "admin" ? groups : groups.filter((group) => group.memberIds.includes(me?.id || ""));
+  const dayForForm = editingId ? anchor : selected;
+  function beginEdit(item: BoardItem) {
+    setEditingId(item.id);
+    setAnchor(item.day);
+    setText(item.text);
+    setKind(item.kind);
+    setScope(item.scope);
+    setPickedGroups(item.groupIds ?? []);
+    setRepeatUnit(item.repeat || "");
+    setEvery(Math.max(1, item.every || 1));
+    setWeekdays(item.weekdays ?? []);
+    setMonthMode(item.monthMode === "weekday" ? "weekday" : "date");
+    const openEnded = !item.until || item.until === autoUntil(item.day);
+    setEndMode(item.count ? "count" : openEnded ? "never" : "date");
+    setUntil(openEnded ? "" : item.until || "");
+    setTimes(item.count || 10);
+    setClock(item.time || "");
+    setReminders(item.reminders ?? []);
+    setComposing(true);
+  }
+  function ruleOf() {
+    return {
+      unit: kind === "task" ? repeatUnit : "",
+      every,
+      weekdays: repeatUnit === "week" ? (weekdays.length ? weekdays : [parseDay(dayForForm || selected).getDay()]) : [],
+      monthMode,
+      until: endMode === "date" ? until : "",
+      count: endMode === "count" ? times : 0,
+      time: kind === "task" ? normalizeClock(clock) : "",
+      reminders: kind === "task" ? reminders : [],
+    };
+  }
   return (
     <section className="mt-8 overflow-hidden rounded-[28px] border border-line bg-surface">
       <div className="flex items-center justify-between gap-3 border-b border-line px-4 py-3">
@@ -354,15 +390,21 @@ function DueCalendar({ projects }: { projects: Project[] }) {
           title={new Date(`${selected}T12:00:00`).toLocaleDateString("ru-RU", { day: "numeric", month: "long", weekday: "long" })}
           onClose={() => {
             setComposing(false);
+            setEditingId(null);
             setSelected("");
           }}
           action={
             <button
               type="button"
-              aria-label="Добавить"
+              aria-label={composing ? "Закрыть форму" : "Добавить"}
               aria-pressed={composing}
               className="ui-press grid size-9 place-items-center rounded-full hover:bg-surface-2"
-              onClick={() => setComposing((value) => !value)}
+              onClick={() => {
+                setEditingId(null);
+                setText("");
+                setClock("");
+                setComposing((value) => !value);
+              }}
             >
               <Plus className={cn("size-4 transition-transform", composing && "rotate-45")} />
             </button>
@@ -373,22 +415,37 @@ function DueCalendar({ projects }: { projects: Project[] }) {
               className="mb-4 grid gap-2 rounded-3xl border border-line bg-bg/60 p-3"
               onSubmit={(event) => {
                 event.preventDefault();
-                addBoardItem(selected, kind, scope, text, scope === "team" ? pickedGroups : [], {
-                  unit: kind === "task" ? repeatUnit : "",
-                  every,
-                  weekdays: repeatUnit === "week" ? (weekdays.length ? weekdays : [parseDay(selected).getDay()]) : [],
-                  monthMode,
-                  until: endMode === "date" ? until : "",
-                  count: endMode === "count" ? times : 0,
-                  time: kind === "task" ? clock : "",
-                  reminders: kind === "task" ? reminders : [],
-                });
+                const time = kind === "task" ? normalizeClock(clock) : "";
+                if (kind === "task" && clock.trim() && !time) {
+                  pushToast("Время введите как 14:30");
+                  return;
+                }
+                const groupsForItem = scope === "team" ? pickedGroups : [];
+                const rule = { ...ruleOf(), time };
+                if (editingId) {
+                  updateBoardItem(editingId, dayForForm, kind, scope, text, groupsForItem, rule);
+                } else {
+                  addBoardItem(selected, kind, scope, text, groupsForItem, rule);
+                }
                 setText("");
+                setClock("");
+                setEditingId(null);
                 setComposing(false);
               }}
             >
-              <input className={fieldClass} value={text} placeholder={kind === "note" ? "Заметка" : "Задача"} onChange={(event) => setText(event.target.value)} />
+              <input className={fieldClass} value={text} placeholder={editingId ? "Текст" : kind === "note" ? "Заметка" : "Задача"} onChange={(event) => setText(event.target.value)} />
               <div className="flex flex-wrap gap-2">
+                {editingId && (
+                  <input
+                    className={`${selectClass} w-36`}
+                    inputMode="numeric"
+                    placeholder="2026-12-30"
+                    aria-label="День"
+                    maxLength={10}
+                    value={anchor}
+                    onChange={(event) => setAnchor(event.target.value.replace(/[^\d-]/g, "").slice(0, 10))}
+                  />
+                )}
                 <select className={selectClass} value={kind} onChange={(event) => setKind(event.target.value as BoardItem["kind"])}>
                   <option value="task">Задача</option>
                   <option value="note">Заметка</option>
@@ -398,7 +455,15 @@ function DueCalendar({ projects }: { projects: Project[] }) {
                   <option value="team">Команда</option>
                 </select>
                 {kind === "task" && (
-                  <input className={selectClass} type="time" value={clock} onChange={(event) => setClock(event.target.value)} />
+                  <input
+                    className={`${selectClass} w-24`}
+                    inputMode="numeric"
+                    placeholder="14:30"
+                    aria-label="Время"
+                    maxLength={5}
+                    value={clock}
+                    onChange={(event) => setClock(event.target.value.replace(/[^\d:]/g, "").slice(0, 5))}
+                  />
                 )}
                 {kind === "task" && (
                   <select className={selectClass} value={repeatUnit || ""} onChange={(event) => setRepeatUnit(event.target.value as BoardItem["repeat"])}>
@@ -409,7 +474,7 @@ function DueCalendar({ projects }: { projects: Project[] }) {
                     <option value="year">Годы</option>
                   </select>
                 )}
-                <Button type="submit" disabled={!text.trim()}>Добавить</Button>
+                <Button type="submit" disabled={!text.trim()}>{editingId ? "Сохранить" : "Добавить"}</Button>
               </div>
               {kind === "task" && (
                 <div className="grid gap-2">
@@ -532,7 +597,7 @@ function DueCalendar({ projects }: { projects: Project[] }) {
               )}
             </form>
           )}
-          <div className="grid gap-3 lg:grid-cols-3">
+          <div className="grid min-w-0 gap-3 lg:grid-cols-3">
             <DayColumn title="Проекты" tone="bg-peach" empty="Нет проектов">
               {projects
                 .filter((project) => (project.dueAt || "").slice(0, 10) === selected)
@@ -553,12 +618,12 @@ function DueCalendar({ projects }: { projects: Project[] }) {
             </DayColumn>
             <DayColumn title="Заметки" tone="bg-lilac" empty="Нет заметок">
               {picked.filter((item) => item.kind === "note").map((item) => (
-                <DayRow key={item.id} item={item} day={selected} people={people} groups={groups} sessionId={sessionId} admin={me?.role === "admin"} onToggle={toggleBoardItem} onRemove={removeBoardItem} />
+                <DayRow key={item.id} item={item} day={selected} people={people} groups={groups} sessionId={sessionId} admin={me?.role === "admin"} onToggle={toggleBoardItem} onEdit={beginEdit} onRemove={removeBoardItem} />
               ))}
             </DayColumn>
             <DayColumn title="Задачи" tone="bg-sky" empty="Нет задач">
               {picked.filter((item) => item.kind === "task").map((item) => (
-                <DayRow key={item.id} item={item} day={selected} people={people} groups={groups} sessionId={sessionId} admin={me?.role === "admin"} onToggle={toggleBoardItem} onRemove={removeBoardItem} />
+                <DayRow key={item.id} item={item} day={selected} people={people} groups={groups} sessionId={sessionId} admin={me?.role === "admin"} onToggle={toggleBoardItem} onEdit={beginEdit} onRemove={removeBoardItem} />
               ))}
             </DayColumn>
           </div>
@@ -571,7 +636,7 @@ function DueCalendar({ projects }: { projects: Project[] }) {
 function DayColumn({ title, tone, empty, children }: { title: string; tone: string; empty: string; children: ReactNode }) {
   const list = Array.isArray(children) ? children.filter(Boolean) : children ? [children] : [];
   return (
-    <section className="flex min-h-72 flex-col rounded-3xl border border-line bg-bg/45 p-3">
+    <section className="flex min-h-72 min-w-0 flex-col overflow-hidden rounded-3xl border border-line bg-bg/45 p-3">
       <h3 className="flex items-center gap-2 text-sm font-semibold">
         <span className={cn("size-2 rounded-full", tone)} />
         {title}
@@ -590,6 +655,7 @@ function DayRow({
   sessionId,
   admin,
   onToggle,
+  onEdit,
   onRemove,
 }: {
   item: BoardItem;
@@ -599,6 +665,7 @@ function DayRow({
   sessionId: string | null;
   admin: boolean;
   onToggle: (id: string, day?: string) => void;
+  onEdit: (item: BoardItem) => void;
   onRemove: (id: string) => void;
 }) {
   const done = taskDone(item, day);
@@ -606,27 +673,33 @@ function DayRow({
   const author = people.find((person) => person.id === item.userId)?.name ?? "";
   const names = (item.groupIds ?? []).map((id) => groups.find((group) => group.id === id)?.name).filter(Boolean);
   const repeatLabel = describeRepeat(item);
+  const canChange = item.scope === "local" || mine || admin;
   return (
-    <li className="flex items-start gap-2 py-1.5 text-sm">
-      {item.kind === "task" ? (
-        <button type="button" aria-label={done ? "Снять" : "Готово"} className="grid size-5 place-items-center rounded-full border border-line" onClick={() => onToggle(item.id, day)}>
-          {done ? "✓" : ""}
-        </button>
-      ) : (
-        <span className="size-2 rounded-full bg-lilac" />
-      )}
-      <div className="min-w-0 flex-1">
-        <p className={cn("truncate", done && "text-muted line-through")}>{item.text}</p>
-        <p className="truncate text-xs text-muted">
-          {item.time ? `${item.time} · ` : ""}
-          {item.scope === "team" ? author || "Команда" : "Лично"}
-          {repeatLabel ? ` · ${repeatLabel}` : ""}
-          {names.length ? ` · ${names.join(", ")}` : ""}
-          {remindLabel(item) ? ` · ${remindLabel(item)}` : ""}
-        </p>
+    <li className="min-w-0 py-1.5 text-sm">
+      <div className="flex min-w-0 items-start gap-2">
+        {item.kind === "task" ? (
+          <button type="button" aria-label={done ? "Снять" : "Готово"} className="mt-0.5 grid size-5 shrink-0 place-items-center rounded-full border border-line" onClick={() => onToggle(item.id, day)}>
+            {done ? "✓" : ""}
+          </button>
+        ) : (
+          <span className="mt-1.5 size-2 shrink-0 rounded-full bg-lilac" />
+        )}
+        <div className="min-w-0 flex-1">
+          <p className={cn("break-words", done && "text-muted line-through")}>{item.text}</p>
+          <p className="mt-0.5 break-words text-xs text-muted">
+            {item.time ? `${item.time} · ` : ""}
+            {item.scope === "team" ? author || "Команда" : "Лично"}
+            {repeatLabel ? ` · ${repeatLabel}` : ""}
+            {names.length ? ` · ${names.join(", ")}` : ""}
+            {remindLabel(item) ? ` · ${remindLabel(item)}` : ""}
+          </p>
+        </div>
       </div>
-      {(item.scope === "local" || mine || admin) && (
-        <button type="button" className="text-xs text-danger" onClick={() => onRemove(item.id)}>Удалить</button>
+      {canChange && (
+        <div className="mt-1 flex justify-end gap-3 pl-7">
+          <button type="button" className="shrink-0 text-xs text-muted" onClick={() => onEdit(item)}>Изменить</button>
+          <button type="button" className="shrink-0 text-xs text-danger" onClick={() => onRemove(item.id)}>Удалить</button>
+        </div>
       )}
     </li>
   );
@@ -681,4 +754,17 @@ function remindLabel(item: BoardItem) {
       return `за ${reminder.amount} ${unit}`;
     })
     .join(", ");
+}
+
+function normalizeClock(value: string) {
+  const trimmed = value.trim();
+  if (!trimmed) return "";
+  const colon = trimmed.match(/^(\d{1,2}):(\d{2})$/);
+  const digits = trimmed.match(/^(\d{1,2})(\d{2})$/);
+  const match = colon ?? digits;
+  if (!match) return "";
+  const hours = Number(match[1]);
+  const minutes = Number(match[2]);
+  if (hours > 23 || minutes > 59) return "";
+  return `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}`;
 }

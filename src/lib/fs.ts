@@ -63,6 +63,7 @@ type ElectronFs = {
     message: ChatMessage;
     files?: { name?: string; mime?: string; sourcePath?: string; downloadUrl?: string; bytes?: Uint8Array }[];
   }) => Promise<{ ok: boolean; error?: string; message?: ChatMessage }>;
+  deleteChat?: (input: { root: string; folder: string; id: string }) => Promise<{ ok: boolean; error?: string }>;
   markChatRead?: (input: { root: string; folder: string; userId: string; at: string }) => Promise<{ ok: boolean; error?: string }>;
   openChatFile?: (input: { root: string; folder: string; name: string }) => Promise<{ ok: boolean; error?: string }>;
   openChatDir?: (input: { root: string; folder: string }) => Promise<{ ok: boolean; error?: string }>;
@@ -308,6 +309,12 @@ export async function saveChat(input: {
   const api = electron();
   if (!api?.saveChat) return { ok: false as const, error: "Чат пишется в десктопной версии" };
   return api.saveChat(input);
+}
+
+export async function deleteChat(input: { root: string; folder: string; id: string }) {
+  const api = electron();
+  if (!api?.deleteChat) return { ok: false as const, error: "Удаление доступно в десктопной версии" };
+  return api.deleteChat(input);
 }
 
 export async function saveChatRead(root: string, folder: string, userId: string, at: string) {

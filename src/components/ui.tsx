@@ -245,7 +245,7 @@ export function ModalFrame({
             </IconButton>
           </div>
         </header>
-        <div className="overflow-y-auto px-5 py-4">{children}</div>
+        <div className="min-w-0 overflow-x-hidden overflow-y-auto px-5 py-4">{children}</div>
       </div>
     </div>
   );

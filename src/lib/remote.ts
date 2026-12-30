@@ -15,18 +15,22 @@ export type RemoteState = {
 };
 
 export function getServerUrl() {
+  if (typeof localStorage === "undefined") return "";
   return localStorage.getItem(URL_KEY) || "";
 }
 
 export function setServerUrl(url: string) {
+  if (typeof localStorage === "undefined") return;
   localStorage.setItem(URL_KEY, url.trim().replace(/\/$/, ""));
 }
 
 export function getToken() {
+  if (typeof localStorage === "undefined") return "";
   return localStorage.getItem(TOKEN_KEY) || "";
 }
 
 export function setToken(token: string) {
+  if (typeof localStorage === "undefined") return;
   if (token) localStorage.setItem(TOKEN_KEY, token);
   else localStorage.removeItem(TOKEN_KEY);
 }
