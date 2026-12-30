@@ -10,12 +10,14 @@ import {
   coverRulesOf,
   detectWorkingFile,
   filePath,
+  formatDay,
   matchProject,
   namingVars,
   normalizeVaultPath,
   safeSegment,
   sharedFilesPath,
   sortProjects,
+  statusLabel,
   templateFileName,
   uniqueFolder,
   workExtensions,
@@ -23,8 +25,9 @@ import {
 import { getServerUrl, getToken, remoteLogin, removeCover, setServerUrl, setToken, syncChanges, uploadCover, type SyncOp } from "@/lib/remote";
 import { can, type AccessKey } from "@/lib/access";
 import { connectionLog } from "@/lib/log";
+import { seedReadCursors } from "@/lib/chat-read";
 import { createSeed } from "@/lib/seed";
-import { copyVersion, materializeProject, moveFolder, openInApp, projectFiles, readImageFile, watchMoveProgress, autoProjectCover, chatFolder, loadChat, removeProjectDir, saveChat } from "@/lib/fs";
+import { copyVersion, materializeProject, moveFolder, openInApp, projectFiles, readImageFile, watchMoveProgress, autoProjectCover, chatFolder, duplicateFolder, loadChat, notifyDesktop, removeProjectDir, saveChat } from "@/lib/fs";
 import { fitCover } from "@/lib/media";
 import {
   defaultFilters,
@@ -186,7 +189,7 @@ export type StudioState = Data & {
   }) => void;
   updateProject: (
     id: string,
-    patch: Partial<Pick<Project, "name" | "status" | "assigneeIds" | "tags">>,
+    patch: Partial<Pick<Project, "name" | "status" | "assigneeIds" | "tags" | "dueAt">>,
   ) => void;
   patchProjects: (ids: string[], patch: Partial<Pick<Project, "status" | "assigneeIds">>) => void;
   setCover: (id: string, cover: string | null, source: Project["coverSource"], quiet?: boolean) => void;
@@ -218,6 +221,9 @@ export type StudioState = Data & {
   deletedIds: { vaults: string[]; projects: string[] };
   disableVault: (id: string) => void;
   setWorkingFile: (id: string, file: string | null) => void;
+  markOpen: (id: string) => void;
+  releaseOpen: (id: string) => void;
+  duplicateProject: (id: string) => void;
   toggleMember: (vaultId: string, userId: string) => void;
   setRole: (id: string, role: Person["role"]) => void;
   saveUser: (input: UserInput) => void;
@@ -228,6 +234,12 @@ export type StudioState = Data & {
 function uid() {
   if (typeof crypto !== "undefined" && "randomUUID" in crypto) return crypto.randomUUID();
   return `id-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+}
+
+function withEvents(project: Project, userId: string, texts: string[]) {
+  if (!texts.length) return project.history;
+  const at = new Date().toISOString();
+  return [...texts.map((text) => ({ id: uid(), at, userId, text })), ...(project.history ?? [])].slice(0, 40);
 }
 
 function actorOf(state: StudioState) {
@@ -340,6 +352,7 @@ export const useStudio = create<StudioState>()(
 
       logout: () => {
         stopChatWatch();
+        resetChatSeen();
         setToken("");
         revision = 0;
         synced = { people: [], vaults: [], types: [], projects: [], messages: [] };
@@ -560,6 +573,22 @@ export const useStudio = create<StudioState>()(
         const vault = state.vaults.find((item) => item.id === project?.vaultId);
         if (!user || !project || !vault || !canSeeVault(user, vault, state.settings.roles)) return;
         if (!can(user, state.settings.roles, "project.edit")) return;
+        const texts: string[] = [];
+        if (patch.status && patch.status !== project.status) {
+          texts.push(`Статус: ${statusLabel(project.status)} → ${statusLabel(patch.status)}`);
+        }
+        if (patch.assigneeIds && [...patch.assigneeIds].sort().join() !== [...project.assigneeIds].sort().join()) {
+          const names = patch.assigneeIds
+            .map((personId) => state.people.find((person) => person.id === personId)?.name)
+            .filter((name): name is string => Boolean(name));
+          texts.push(names.length ? `Исполнители: ${names.join(", ")}` : "Исполнители сняты");
+        }
+        if ("dueAt" in patch && (patch.dueAt || null) !== (project.dueAt || null)) {
+          texts.push(patch.dueAt ? `Срок: ${formatDay(`${patch.dueAt.slice(0, 10)}T12:00:00`)}` : "Срок снят");
+        }
+        if (patch.name && patch.name.trim() && patch.name.trim() !== project.name) {
+          texts.push(`Название: ${patch.name.trim()}`);
+        }
         set((current) => ({
           projects: current.projects.map((item) =>
             item.id === id
@@ -567,6 +596,8 @@ export const useStudio = create<StudioState>()(
                   ...item,
                   ...patch,
                   name: patch.name?.trim() || item.name,
+                  dueAt: "dueAt" in patch ? patch.dueAt || null : item.dueAt,
+                  history: withEvents(item, user.id, texts),
                   updatedAt: new Date().toISOString(),
                 }
               : item,
@@ -578,12 +609,27 @@ export const useStudio = create<StudioState>()(
         const user = actorOf(get());
         if (!user || !can(user, get().settings.roles, "project.edit") || ids.length === 0) return;
         const allow = new Set(ids);
+        const names = patch.assigneeIds
+          ?.map((personId) => get().people.find((person) => person.id === personId)?.name)
+          .filter((name): name is string => Boolean(name));
         set((current) => ({
           projects: current.projects.map((item) => {
             if (!allow.has(item.id)) return item;
             const vault = current.vaults.find((entry) => entry.id === item.vaultId);
             if (!vault || !canSeeVault(user, vault, current.settings.roles)) return item;
-            return { ...item, ...patch, updatedAt: new Date().toISOString() };
+            const texts: string[] = [];
+            if (patch.status && patch.status !== item.status) {
+              texts.push(`Статус: ${statusLabel(item.status)} → ${statusLabel(patch.status)}`);
+            }
+            if (patch.assigneeIds && [...patch.assigneeIds].sort().join() !== [...item.assigneeIds].sort().join()) {
+              texts.push(names && names.length ? `Исполнители: ${names.join(", ")}` : "Исполнители сняты");
+            }
+            return {
+              ...item,
+              ...patch,
+              history: withEvents(item, user.id, texts),
+              updatedAt: new Date().toISOString(),
+            };
           }),
         }));
       },
@@ -1274,6 +1320,7 @@ export const useStudio = create<StudioState>()(
       },
 
       setWorkingFile: (id, file) => {
+        const user = actorOf(get());
         set((state) => {
           const types = withStorageType(state.types, state.settings.folderPattern);
           return {
@@ -1282,20 +1329,97 @@ export const useStudio = create<StudioState>()(
               if (project.id !== id) return project;
               const nextFile = file;
               const lower = (nextFile ?? "").toLowerCase();
-              const appId = (Object.keys(APP_META) as (keyof typeof APP_META)[]).find((id) =>
-                lower.endsWith(APP_META[id].ext),
+              const appId = (Object.keys(APP_META) as (keyof typeof APP_META)[]).find((key) =>
+                lower.endsWith(APP_META[key].ext),
               );
               const typeId = !nextFile
                 ? STORAGE_TYPE_ID
                 : appId
                   ? types.find((item) => item.appId === appId && item.id !== STORAGE_TYPE_ID)?.id ?? project.typeId
                   : project.typeId;
-              return { ...project, workingFile: nextFile, typeId, updatedAt: new Date().toISOString() };
+              const changed = (project.workingFile ?? null) !== (nextFile ?? null);
+              const label = nextFile ? nextFile.split(/[\\/]/).pop() || nextFile : "";
+              return {
+                ...project,
+                workingFile: nextFile,
+                typeId,
+                history: changed && user ? withEvents(project, user.id, [label ? `Рабочий файл: ${label}` : "Рабочий файл снят"]) : project.history,
+                updatedAt: new Date().toISOString(),
+              };
             }),
             modal: null,
           };
         });
         get().pushToast(file ? "Рабочий файл выбран" : "Файл перенесён в «Хранилище»");
+      },
+
+      markOpen: (id) => {
+        const user = actorOf(get());
+        if (!user) return;
+        const at = new Date().toISOString();
+        set((state) => ({
+          projects: state.projects.map((project) => {
+            if (project.id === id) return { ...project, openedBy: { userId: user.id, at } };
+            if (project.openedBy?.userId === user.id) return { ...project, openedBy: null };
+            return project;
+          }),
+        }));
+      },
+
+      releaseOpen: (id) => {
+        const user = actorOf(get());
+        if (!user) return;
+        set((state) => ({
+          projects: state.projects.map((project) =>
+            project.id === id && project.openedBy?.userId === user.id ? { ...project, openedBy: null } : project,
+          ),
+        }));
+      },
+
+      duplicateProject: (id) => {
+        const state = get();
+        const user = actorOf(state);
+        const source = state.projects.find((item) => item.id === id);
+        const vault = state.vaults.find((item) => item.id === source?.vaultId);
+        if (!user || !source || !vault) return;
+        if (!can(user, state.settings.roles, "project.create")) {
+          get().pushToast("Нет права создавать проекты");
+          return;
+        }
+        const taken = new Set(state.projects.map((item) => item.name));
+        let name = `${source.name} копия`;
+        let index = 2;
+        while (taken.has(name)) {
+          name = `${source.name} копия ${index}`;
+          index += 1;
+        }
+        const folder = uniqueFolder(
+          state.projects.filter((item) => item.vaultId === vault.id).map((item) => item.folderName),
+          `${source.folderName}-copy`,
+        );
+        const now = new Date().toISOString();
+        const project: Project = {
+          ...source,
+          id: uid(),
+          name,
+          folderName: folder,
+          createdAt: now,
+          updatedAt: now,
+          cover: source.cover?.startsWith("data:") ? null : source.cover,
+          openedBy: null,
+          comments: [],
+          versions: source.versions.map((version) => ({ ...version, id: uid() })),
+          history: [{ id: uid(), at: now, userId: user.id, text: `Копия «${source.name}»` }],
+        };
+        get().pushToast("Копирую папку…");
+        void duplicateFolder(vault.path, source.folderName, folder).then((result) => {
+          if (!result.ok) {
+            get().pushToast(result.error ?? "Не удалось скопировать папку");
+            return;
+          }
+          set((current) => ({ projects: [project, ...current.projects], detailId: project.id }));
+          get().pushToast("Проект скопирован");
+        });
       },
 
       toggleMember: (vaultId, userId) => {
@@ -1740,6 +1864,40 @@ function enqueueChat(job: () => Promise<void>) {
   return chatChain;
 }
 
+let seenChatIds: Set<string> | null = null;
+let activeChatPeer = "";
+
+export function setActiveChatPeer(id: string) {
+  activeChatPeer = id;
+}
+
+function resetChatSeen() {
+  seenChatIds = null;
+  activeChatPeer = "";
+}
+
+function noteIncoming(userId: string, people: { id: string; name: string }[], messages: ChatMessage[]) {
+  const fresh = messages.filter((item) => item.toId === userId && item.fromId !== userId && !seenChatIds?.has(item.id));
+  if (!seenChatIds) {
+    seenChatIds = new Set(messages.map((item) => item.id));
+    seedReadCursors(userId, messages);
+    return;
+  }
+  for (const item of messages) seenChatIds.add(item.id);
+  const looking =
+    typeof document !== "undefined" && document.hasFocus() && useStudio.getState().view === "chat" && activeChatPeer;
+  const incoming = fresh.filter((item) => !(looking && item.fromId === activeChatPeer));
+  if (!incoming.length) return;
+  if (incoming.length === 1) {
+    const message = incoming[0];
+    const name = people.find((person) => person.id === message.fromId)?.name ?? "Чат";
+    const body = message.text?.trim() || message.attachments?.[0]?.name || "Файл";
+    void notifyDesktop(name, body.slice(0, 180));
+    return;
+  }
+  void notifyDesktop("Чат", `${incoming.length} новых`);
+}
+
 function upsertMessage(list: ChatMessage[], message: ChatMessage) {
   const index = list.findIndex((item) => item.id === message.id);
   const next = index >= 0 ? list.map((item, itemIndex) => (itemIndex === index ? message : item)) : [...list, message];
@@ -1805,10 +1963,14 @@ async function syncChatDisk() {
     }
   }
   const list = [...merged.values()].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
-  if (JSON.stringify(useStudio.getState().messages) === JSON.stringify(list)) return;
-  applyingRemote = true;
-  useStudio.setState({ messages: list });
-  applyingRemote = false;
+  const same = JSON.stringify(useStudio.getState().messages) === JSON.stringify(list);
+  if (!same) {
+    applyingRemote = true;
+    useStudio.setState({ messages: list });
+    applyingRemote = false;
+  }
+  const current = useStudio.getState();
+  if (current.sessionUserId) noteIncoming(current.sessionUserId, current.people, list);
 }
 
 async function flushSync(quiet = false) {

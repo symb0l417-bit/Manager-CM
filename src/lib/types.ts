@@ -62,6 +62,13 @@ export type Comment = {
   createdAt: string;
 };
 
+export type ProjectEvent = {
+  id: string;
+  at: string;
+  userId: string;
+  text: string;
+};
+
 export type Project = {
   id: string;
   name: string;
@@ -81,6 +88,9 @@ export type Project = {
   workingFile?: string | null;
   comments?: Comment[];
   tags?: string[];
+  dueAt?: string | null;
+  openedBy?: { userId: string; at: string } | null;
+  history?: ProjectEvent[];
 };
 
 export type CanvasPreset = {
@@ -160,7 +170,7 @@ export type Filters = {
   typeId: string | "all";
   dateFrom: string;
   dateTo: string;
-  sort: "updated" | "updatedAsc" | "created" | "name";
+  sort: "updated" | "updatedAsc" | "created" | "name" | "due";
   vaultId: string | "all";
 };
 

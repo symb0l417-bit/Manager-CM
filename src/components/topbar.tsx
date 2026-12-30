@@ -140,13 +140,14 @@ export function Topbar() {
             className={selectClass}
             value={filters.sort}
             onChange={(event) =>
-              setFilter("sort", event.target.value as "updated" | "updatedAsc" | "created" | "name")
+              setFilter("sort", event.target.value as "updated" | "updatedAsc" | "created" | "name" | "due")
             }
           >
             <option value="updated">Сначала новые</option>
             <option value="updatedAsc">Сначала старые</option>
             <option value="created">По созданию</option>
             <option value="name">По имени</option>
+            <option value="due">По сроку</option>
           </select>
           <button
             type="button"

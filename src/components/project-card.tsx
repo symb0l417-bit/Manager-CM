@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { ArrowUpRight, Check, PackageOpen } from "lucide-react";
 import { cn } from "@/lib/cn";
-import { detectWorkingFile, formatSmart, statusClass, statusLabel, toneBg, typeLabel, workExtensions, workingCandidates } from "@/lib/format";
+import { detectWorkingFile, dueState, formatDue, formatSmart, freshOpen, statusClass, statusLabel, toneBg, typeLabel, workExtensions, workingCandidates } from "@/lib/format";
 import { coverSrc } from "@/lib/remote";
 import { useStudio } from "@/lib/store";
 import type { Project } from "@/lib/types";
@@ -106,6 +106,7 @@ export function ProjectCard({ project }: { project: Project }) {
           {(project.tags ?? []).length > 0 && (
             <p className="truncate text-xs text-muted">{(project.tags ?? []).map((tag) => `#${tag}`).join(" ")}</p>
           )}
+          <ProjectFacts project={project} />
           <AvatarStack people={assignees} />
         </div>
       </button>
@@ -139,6 +140,21 @@ export function ProjectCard({ project }: { project: Project }) {
         </div>
       )}
     </article>
+  );
+}
+
+function ProjectFacts({ project }: { project: Project }) {
+  const people = useStudio((state) => state.people);
+  const open = freshOpen(project);
+  const who = open ? people.find((person) => person.id === open.userId) : undefined;
+  const due = dueState(project.dueAt, project.status, project.archived);
+  if (!who && !due) return null;
+  return (
+    <span className="mt-0.5 block truncate text-xs">
+      {who && <span className="text-peach">Открыто у {who.name}</span>}
+      {who && due && <span className="text-muted"> · </span>}
+      {due && <span className={due.late ? "font-semibold text-danger" : "text-muted"}>{due.late ? "Просрочен" : "до"} {formatDue(due.day)}</span>}
+    </span>
   );
 }
 
@@ -190,6 +206,7 @@ export function ProjectRow({ project }: { project: Project }) {
             {(project.tags ?? []).map((tag) => `#${tag}`).join(" ")}
           </span>
         )}
+        <ProjectFacts project={project} />
       </span>
       <span className={cn("hidden rounded-full px-2.5 py-1 text-xs font-semibold sm:inline", project.archived ? "bg-mint-soft" : statusClass(project.status))}>
         {project.archived ? "Архив" : statusLabel(project.status)}

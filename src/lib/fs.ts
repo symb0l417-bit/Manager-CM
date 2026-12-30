@@ -70,6 +70,8 @@ type ElectronFs = {
   pickProgram?: () => Promise<string | null>;
   installedPrograms?: () => Promise<{ ok: boolean; error?: string; programs: { name: string; path: string }[] }>;
   openFolder?: (folder: string) => Promise<{ ok: boolean; error?: string }>;
+  notify?: (input: { title: string; body: string }) => Promise<{ ok: boolean }>;
+  duplicateFolder?: (input: { root: string; from: string; to: string }) => Promise<{ ok: boolean; error?: string }>;
   pickFile?: () => Promise<string | null>;
   openInApp?: (input: { program: string; file?: string }) => Promise<{ ok: boolean; error?: string }>;
   openDefault?: (file: string) => Promise<{ ok: boolean; error?: string }>;
@@ -132,6 +134,22 @@ export async function openFolder(folder: string) {
   const api = electron();
   if (!api?.openFolder) return { ok: false, error: "Проводник доступен в десктопной версии" };
   return api.openFolder(folder);
+}
+
+export function droppedPath(file: File) {
+  return electron()?.filePath?.(file) || "";
+}
+
+export async function notifyDesktop(title: string, body: string) {
+  const api = electron();
+  if (!api?.notify) return { ok: false };
+  return api.notify({ title, body });
+}
+
+export async function duplicateFolder(root: string, from: string, to: string) {
+  const api = electron();
+  if (!api?.duplicateFolder) return { ok: false, error: "Копирование папки работает в десктопной версии" };
+  return api.duplicateFolder({ root, from, to });
 }
 
 export async function exportPhotoshopFrame(program: string) {

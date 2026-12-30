@@ -1,4 +1,4 @@
-const { app, BrowserWindow, shell, ipcMain, dialog } = require("electron");
+const { app, BrowserWindow, shell, ipcMain, dialog, Notification } = require("electron");
 const path = require("node:path");
 const http = require("node:http");
 const fsSync = require("node:fs");
@@ -565,6 +565,54 @@ ipcMain.handle("app:pick-file", async () => {
     properties: ["openFile"],
   });
   return result.canceled ? null : result.filePaths[0];
+});
+
+ipcMain.handle("app:notify", (_event, input) => {
+  if (!Notification.isSupported()) return { ok: false };
+  const title = String(input?.title || "Менеджер ЦМ").slice(0, 80);
+  const body = String(input?.body || "").slice(0, 180);
+  const note = new Notification({ title, body });
+  note.on("click", () => {
+    const win = BrowserWindow.getAllWindows()[0];
+    if (!win) return;
+    if (win.isMinimized()) win.restore();
+    win.show();
+    win.focus();
+  });
+  note.show();
+  return { ok: true };
+});
+
+ipcMain.handle("fs:duplicate-folder", async (_event, input) => {
+  const root = String(input?.root || "");
+  const fromName = String(input?.from || "");
+  const toName = String(input?.to || "");
+  let from;
+  let to;
+  try {
+    from = safeJoin(root, fromName);
+    to = safeJoin(root, toName);
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : "Некорректный путь" };
+  }
+  try {
+    await fs.access(from);
+  } catch {
+    return { ok: false, error: "Папка проекта не найдена" };
+  }
+  try {
+    await fs.access(to);
+    return { ok: false, error: "Такая папка уже есть" };
+  } catch {
+    /* free */
+  }
+  try {
+    await fs.cp(from, to, { recursive: true, errorOnExist: true });
+    return { ok: true };
+  } catch (error) {
+    await fs.rm(to, { recursive: true, force: true }).catch(() => undefined);
+    return { ok: false, error: error instanceof Error ? error.message : "Не удалось скопировать папку" };
+  }
 });
 
 ipcMain.handle("app:open-folder", async (_event, folder) => {

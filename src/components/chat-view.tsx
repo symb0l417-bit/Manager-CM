@@ -3,8 +3,9 @@ import { format } from "date-fns";
 import { Download, Folder, Paperclip, Pencil, Send, Smile, X } from "lucide-react";
 import { formatSmart, sharedFilesPath } from "@/lib/format";
 import { can } from "@/lib/access";
-import { chatAssetUrl, chatFolder, openChatDir, openChatFile, pickChatFiles, saveChatFile } from "@/lib/fs";
-import { useSessionUser, useStudio } from "@/lib/store";
+import { markChatRead, unreadFrom, useChatRead } from "@/lib/chat-read";
+import { chatAssetUrl, chatFolder, droppedPath, openChatDir, openChatFile, pickChatFiles, saveChatFile } from "@/lib/fs";
+import { setActiveChatPeer, useSessionUser, useStudio } from "@/lib/store";
 import type { ChatAttachment, ChatMessage, Person, Tone } from "@/lib/types";
 import { cn } from "@/lib/cn";
 import { fieldClass } from "@/components/ui";
@@ -82,6 +83,61 @@ export function ChatView() {
   const [reply, setReply] = useState<ChatMessage | null>(null);
   const [editing, setEditing] = useState<ChatMessage | null>(null);
   const [emojiFor, setEmojiFor] = useState<string | null>(null);
+  const [find, setFind] = useState("");
+  const [dropHot, setDropHot] = useState(false);
+  useChatRead();
+  const peers = !user
+    ? []
+    : people
+        .filter((person) => person.id !== user.id)
+        .map((person) => {
+          const last = messages
+            .filter(
+              (item) =>
+                (item.fromId === user.id && item.toId === person.id) || (item.fromId === person.id && item.toId === user.id),
+            )
+            .slice()
+            .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+            .at(-1);
+          return { person, last };
+        })
+        .sort((a, b) => (b.last?.createdAt ?? "").localeCompare(a.last?.createdAt ?? ""));
+  const peer = peers.find((item) => item.person.id === peerId)?.person ?? peers[0]?.person;
+  const folder = user && peer ? chatFolder(user.name, peer.name) : "";
+  const thread = messages
+    .filter(
+      (item) =>
+        user &&
+        peer &&
+        ((item.fromId === user.id && item.toId === peer.id) || (item.fromId === peer.id && item.toId === user.id)),
+    )
+    .slice()
+    .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  const needle = find.trim().toLocaleLowerCase("ru");
+  const shown = needle
+    ? thread.filter(
+        (item) =>
+          item.text.toLocaleLowerCase("ru").includes(needle) ||
+          (item.attachments ?? []).some((file) => file.name.toLocaleLowerCase("ru").includes(needle)),
+      )
+    : thread;
+  const lastAt = thread.at(-1)?.createdAt ?? "";
+
+  useEffect(() => {
+    setActiveChatPeer(peer?.id ?? "");
+    return () => setActiveChatPeer("");
+  }, [peer?.id]);
+
+  useEffect(() => {
+    if (!user || !peer || !lastAt) return;
+    const mark = () => {
+      if (document.hasFocus()) markChatRead(user.id, peer.id, lastAt);
+    };
+    mark();
+    window.addEventListener("focus", mark);
+    return () => window.removeEventListener("focus", mark);
+  }, [user, peer, lastAt]);
+
   if (!user) return null;
   if (!chatPath?.trim()) {
     return (
@@ -90,30 +146,19 @@ export function ChatView() {
       </div>
     );
   }
-  const peers = people
-    .filter((person) => person.id !== user.id)
-    .map((person) => {
-      const last = messages
-        .filter(
-          (item) =>
-            (item.fromId === user.id && item.toId === person.id) || (item.fromId === person.id && item.toId === user.id),
-        )
-        .slice()
-        .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
-        .at(-1);
-      return { person, last };
-    })
-    .sort((a, b) => (b.last?.createdAt ?? "").localeCompare(a.last?.createdAt ?? ""));
-  const peer = peers.find((item) => item.person.id === peerId)?.person ?? peers[0]?.person;
-  const folder = peer ? chatFolder(user.name, peer.name) : "";
-  const thread = messages
-    .filter(
-      (item) =>
-        peer &&
-        ((item.fromId === user.id && item.toId === peer.id) || (item.fromId === peer.id && item.toId === user.id)),
-    )
-    .slice()
-    .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+
+  function takeDropped(list: FileList | null) {
+    if (!list?.length) return;
+    const next = [...list]
+      .slice(0, 8)
+      .map((file) => ({ name: file.name, sourcePath: droppedPath(file), mime: file.type || mimeOf(file.name) }))
+      .filter((file) => file.sourcePath);
+    if (!next.length) {
+      pushToast("Не удалось прочитать файл");
+      return;
+    }
+    setFiles((current) => [...current, ...next].slice(0, 8));
+  }
 
   function jump(id: string) {
     document.getElementById(`msg-${id}`)?.scrollIntoView({ block: "center", behavior: "smooth" });
@@ -146,7 +191,14 @@ export function ChatView() {
                     <span className="truncate font-semibold">{person.name}</span>
                     {last && <span className="shrink-0 text-[11px] text-muted">{when(last.createdAt)}</span>}
                   </span>
-                  <span className="mt-0.5 block truncate text-sm text-muted">{previewOf(last, projects)}</span>
+                  <span className="mt-0.5 flex items-center gap-2">
+                    <span className="min-w-0 flex-1 truncate text-sm text-muted">{previewOf(last, projects)}</span>
+                    {unreadFrom(user.id, person.id, messages) > 0 && (
+                      <span className="grid h-5 min-w-5 shrink-0 place-items-center rounded-full bg-ink px-1 text-[11px] font-semibold text-bg">
+                        {unreadFrom(user.id, person.id, messages)}
+                      </span>
+                    )}
+                  </span>
                 </span>
               </button>
               {active && (
@@ -173,13 +225,20 @@ export function ChatView() {
           <>
             <header className="flex items-center gap-3 border-b border-line px-4 py-3">
               <Avatar person={peer} />
-              <div className="min-w-0">
+              <div className="min-w-0 flex-1">
                 <h1 className="truncate font-semibold">{peer.name}</h1>
                 {peer.title && <p className="truncate text-xs text-muted">{peer.title}</p>}
               </div>
+              <input
+                className={`${fieldClass} max-w-52`}
+                value={find}
+                placeholder="Поиск"
+                onChange={(event) => setFind(event.target.value)}
+              />
             </header>
             <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-4 py-4">
-              {thread.map((item) => {
+              {needle && shown.length === 0 && <p className="text-sm text-muted">Ничего не найдено</p>}
+              {shown.map((item) => {
                 const mine = item.fromId === user.id;
                 const project = item.projectId ? projects.find((entry) => entry.id === item.projectId) : undefined;
                 const quoted = item.replyTo ? thread.find((entry) => entry.id === item.replyTo) : undefined;
@@ -290,7 +349,19 @@ export function ChatView() {
             </div>
             {maySend && (
             <form
-              className="border-t border-line px-3 py-3"
+              className={cn("border-t border-line px-3 py-3", dropHot && "bg-sky-soft")}
+              onDragOver={(event) => {
+                if (![...event.dataTransfer.types].includes("Files") || editing) return;
+                event.preventDefault();
+                setDropHot(true);
+              }}
+              onDragLeave={() => setDropHot(false)}
+              onDrop={(event) => {
+                if (editing) return;
+                event.preventDefault();
+                setDropHot(false);
+                takeDropped(event.dataTransfer.files);
+              }}
               onSubmit={(event) => {
                 event.preventDefault();
                 if (editing) {

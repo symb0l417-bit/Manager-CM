@@ -4,6 +4,8 @@ contextBridge.exposeInMainWorld("electronAPI", {
   pickProgram: () => ipcRenderer.invoke("app:pick-program"),
   installedPrograms: () => ipcRenderer.invoke("app:installed-programs"),
   openFolder: (folder) => ipcRenderer.invoke("app:open-folder", folder),
+  notify: (input) => ipcRenderer.invoke("app:notify", input),
+  duplicateFolder: (input) => ipcRenderer.invoke("fs:duplicate-folder", input),
   pickFile: () => ipcRenderer.invoke("app:pick-file"),
   filePath: (file) => {
     try {

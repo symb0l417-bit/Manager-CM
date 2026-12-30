@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { can, type AccessKey } from "@/lib/access";
+import { unreadTotal, useChatRead } from "@/lib/chat-read";
 import { roleLabel } from "@/lib/format";
 import { useSessionUser, useStudio } from "@/lib/store";
 import type { ViewId } from "@/lib/types";
@@ -31,9 +32,12 @@ export function Sidebar() {
   const logout = useStudio((state) => state.logout);
   const user = useSessionUser();
   const roles = useStudio((state) => state.settings.roles);
+  const messages = useStudio((state) => state.messages);
+  useChatRead();
   const [open, setOpen] = useState(false);
   if (!user) return null;
   const items = NAV.filter((item) => can(user, roles, `tab.${item.id}` as AccessKey));
+  const unread = unreadTotal(user.id, messages);
 
   return (
     <aside className="hidden w-24 shrink-0 flex-col items-center border-r border-line bg-surface py-4 md:flex">
@@ -49,11 +53,16 @@ export function Sidebar() {
               type="button"
               onClick={() => setView(item.id)}
               className={cn(
-                "flex w-full flex-col items-center gap-1 rounded-2xl px-1 py-2 text-xs font-medium transition-colors",
+                "flex w-full flex-col items-center gap-1 rounded-2xl px-1 py-2 text-xs font-medium transition-colors relative",
                 active ? "bg-sky-soft text-ink" : "text-muted hover:bg-surface-2 hover:text-ink",
               )}
             >
               <Icon className="size-5" strokeWidth={1.75} aria-hidden="true" />
+              {item.id === "chat" && unread > 0 && (
+                <span className="absolute top-1 right-3 grid h-4 min-w-4 place-items-center rounded-full bg-ink px-1 text-[10px] font-semibold text-bg">
+                  {unread > 9 ? "9+" : unread}
+                </span>
+              )}
               <span className="text-center leading-tight">{item.label}</span>
             </button>
           );
@@ -100,8 +109,11 @@ export function MobileNav() {
   const setView = useStudio((state) => state.setView);
   const user = useSessionUser();
   const roles = useStudio((state) => state.settings.roles);
+  const messages = useStudio((state) => state.messages);
+  useChatRead();
   if (!user) return null;
   const items = NAV.filter((item) => can(user, roles, `tab.${item.id}` as AccessKey));
+  const unread = unreadTotal(user.id, messages);
   return (
     <nav className="fixed inset-x-0 bottom-0 z-30 flex border-t border-line bg-surface md:hidden">
       {items.map((item) => {
@@ -117,11 +129,16 @@ export function MobileNav() {
           >
             <span
               className={cn(
-                "grid size-11 place-items-center rounded-2xl",
+                "relative grid size-11 place-items-center rounded-2xl",
                 active ? "bg-sky-soft text-ink" : "text-muted",
               )}
             >
               <Icon className="size-5" strokeWidth={1.75} />
+              {item.id === "chat" && unread > 0 && (
+                <span className="absolute -top-1 -right-1 grid h-4 min-w-4 place-items-center rounded-full bg-ink px-1 text-[10px] font-semibold text-bg">
+                  {unread > 9 ? "9+" : unread}
+                </span>
+              )}
             </span>
           </button>
         );

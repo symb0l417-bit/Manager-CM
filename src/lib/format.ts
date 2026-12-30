@@ -129,6 +129,26 @@ export function todayLabel() {
   return text.charAt(0).toLocaleUpperCase("ru") + text.slice(1);
 }
 
+export function formatDue(day: string) {
+  const date = new Date(`${day.slice(0, 10)}T12:00:00`);
+  return format(date, "d MMM", { locale: ru });
+}
+
+export function dueState(dueAt: string | null | undefined, status: Status, archived: boolean) {
+  const day = dueAt?.slice(0, 10) ?? "";
+  if (!day) return null;
+  const now = new Date();
+  const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+  return { day, late: !archived && status !== "done" && day < today };
+}
+
+export function freshOpen(project: { openedBy?: { userId: string; at: string } | null }) {
+  const opened = project.openedBy;
+  if (!opened?.userId || !opened.at) return null;
+  if (Date.now() - new Date(opened.at).getTime() > 12 * 60 * 60 * 1000) return null;
+  return opened;
+}
+
 export function formatDay(iso: string) {
   return format(new Date(iso), "d MMM yyyy", { locale: ru });
 }
@@ -490,6 +510,11 @@ export function sortProjects(projects: Project[], sort: Filters["sort"]) {
     if (sort === "name") return compareChars(a.name, b.name);
     if (sort === "created") return +new Date(b.createdAt) - +new Date(a.createdAt);
     if (sort === "updatedAsc") return +new Date(a.updatedAt) - +new Date(b.updatedAt);
+    if (sort === "due") {
+      const left = a.dueAt?.slice(0, 10) || "9999-99-99";
+      const right = b.dueAt?.slice(0, 10) || "9999-99-99";
+      return left < right ? -1 : left > right ? 1 : compareChars(a.name, b.name);
+    }
     return +new Date(b.updatedAt) - +new Date(a.updatedAt);
   });
 }

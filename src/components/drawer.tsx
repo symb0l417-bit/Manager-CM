@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
-import { Archive, ArchiveRestore, ExternalLink, FileSymlink, FolderInput, FolderOpen, Play, Send, Trash2, X } from "lucide-react";
-import { filePath, formatDay, programForFile, sharedFilesPath, statusLabel, typeLabel } from "@/lib/format";
+import { Archive, ArchiveRestore, CopyPlus, ExternalLink, FileSymlink, FolderInput, FolderOpen, Play, Send, Trash2, X } from "lucide-react";
+import { dueState, filePath, formatDay, formatDue, formatSmart, freshOpen, programForFile, sharedFilesPath, statusLabel, typeLabel } from "@/lib/format";
 import { can, type AccessKey } from "@/lib/access";
 import { listDir, openDefault, openFolder, openInApp, readImageFile, type DirEntry } from "@/lib/fs";
 import { fileGlyph } from "@/lib/library";
@@ -30,6 +30,9 @@ function DrawerBody({ projectId }: { projectId: string }) {
   const openInFiles = useStudio((state) => state.openInFiles);
   const setModal = useStudio((state) => state.setModal);
   const updateProject = useStudio((state) => state.updateProject);
+  const markOpen = useStudio((state) => state.markOpen);
+  const releaseOpen = useStudio((state) => state.releaseOpen);
+  const duplicateProject = useStudio((state) => state.duplicateProject);
   const addVersion = useStudio((state) => state.addVersion);
   const deleteVersion = useStudio((state) => state.deleteVersion);
   const archiveProjects = useStudio((state) => state.archiveProjects);
@@ -62,7 +65,13 @@ function DrawerBody({ projectId }: { projectId: string }) {
       setModal({ kind: "working", projectId: project!.id });
       return;
     }
+    const holder = freshOpen(project!);
+    if (holder && holder.userId !== user!.id) {
+      const name = people.find((person) => person.id === holder.userId)?.name ?? "коллега";
+      pushToast(`Файл открыт у ${name}`);
+    }
     void openInApp(settings.appPaths[program?.id ?? type!.appId], openPath).then((result) => {
+      if (result.ok) markOpen(project!.id);
       pushToast(result.ok ? `Открыто в ${program?.label ?? typeLabel(type)}` : result.error ?? "Не удалось открыть");
     });
   }
@@ -102,6 +111,11 @@ function DrawerBody({ projectId }: { projectId: string }) {
             </IconButton>
           </div>
           <p className="path mt-3 text-muted">{openPath || "Рабочий файл не выбран"}</p>
+          {freshOpen(project) && (
+            <p className="mt-1 text-sm text-peach">
+              Открыто у {people.find((person) => person.id === freshOpen(project)?.userId)?.name ?? "коллеги"}
+            </p>
+          )}
           <div className="mt-3 flex flex-wrap gap-1">
             <IconButton label={openFile && program ? `Открыть в ${program.label}` : "Выбрать рабочий файл"} onClick={openApp}>
               <Play className="size-5" />
@@ -125,6 +139,16 @@ function DrawerBody({ projectId }: { projectId: string }) {
             <IconButton label="Открыть в менеджере файлов" onClick={() => openInFiles(project.id)}>
               <FolderOpen className="size-5" />
             </IconButton>
+            {allow("project.create") && (
+              <IconButton label="Дублировать" onClick={() => duplicateProject(project.id)}>
+                <CopyPlus className="size-5" />
+              </IconButton>
+            )}
+            {freshOpen(project)?.userId === user.id && (
+              <IconButton label="Закрыл файл" onClick={() => releaseOpen(project.id)}>
+                <X className="size-5" />
+              </IconButton>
+            )}
             {project.archived ? (
               allow("project.archive") && (
               <IconButton label="Вернуть из архива" onClick={() => restoreProjects([project.id])}>
@@ -183,6 +207,19 @@ function DrawerBody({ projectId }: { projectId: string }) {
               <p className="font-medium">Даты</p>
               <p className="mt-2 text-muted">Создан {formatDay(project.createdAt)}</p>
               <p className="text-muted">Изменён {formatDay(project.updatedAt)}</p>
+              <label className="mt-2 block">
+                <span className="text-muted">Срок</span>
+                <input
+                  type="date"
+                  className={`${fieldClass} mt-1`}
+                  value={(project.dueAt || "").slice(0, 10)}
+                  disabled={!allow("project.edit")}
+                  onChange={(event) => updateProject(project.id, { dueAt: event.target.value || null })}
+                />
+              </label>
+              {dueState(project.dueAt, project.status, project.archived)?.late && (
+                <p className="mt-1 font-semibold text-danger">Просрочен {formatDue(project.dueAt || "")}</p>
+              )}
             </div>
           </div>
 
@@ -215,6 +252,23 @@ function DrawerBody({ projectId }: { projectId: string }) {
               })}
             </div>
           </div>
+
+          {(project.history ?? []).length > 0 && (
+            <section className="mt-6">
+              <h3 className="font-semibold">История</h3>
+              <ul className="mt-2 grid gap-1">
+                {(project.history ?? []).slice(0, 12).map((event) => (
+                  <li key={event.id} className="flex items-baseline justify-between gap-3 text-sm">
+                    <span className="min-w-0 truncate">
+                      <span className="text-muted">{people.find((person) => person.id === event.userId)?.name ?? ""} </span>
+                      {event.text}
+                    </span>
+                    <span className="shrink-0 text-xs text-muted">{formatSmart(event.at)}</span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
 
           <section className="mt-6">
             <h3 className="font-semibold">Версии</h3>
