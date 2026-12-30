@@ -18,7 +18,7 @@ import {
 } from "@/lib/format";
 import { cropToJpeg, fitCover, loadImage, paintNameCover, renderAutoExport } from "@/lib/media";
 import { can } from "@/lib/access";
-import { checkRoot, coverSources, exportAppFrame, grabCover, openInApp, pickFile, pickRoot, readImageFile, scanProjects, uploadTemplate, type CoverSources } from "@/lib/fs";
+import { checkRoot, coverSources, exportAppFrame, grabCover, listDir, openInApp, pickFile, pickRoot, readImageFile, scanProjects, uploadTemplate, type CoverSources, type DirEntry } from "@/lib/fs";
 import { coverSrc } from "@/lib/remote";
 import { useSessionUser, useStudio } from "@/lib/store";
 import type { AppId, Person, StorageKind, Tone } from "@/lib/types";
@@ -1158,27 +1158,62 @@ function WorkingMark({ files }: { files: string[] }) {
   return <span title={working} className="grid size-8 place-items-center rounded-xl bg-mint-soft text-ink">✓</span>;
 }
 
+function folderAt(entries: DirEntry[], rel: string): DirEntry[] {
+  if (!rel) return entries;
+  let current = entries;
+  for (const part of rel.split(/[\\/]/).filter(Boolean)) {
+    current = current.find((item) => item.kind === "dir" && item.name === part)?.children ?? [];
+  }
+  return current;
+}
+
 function WorkingFileForm({ projectId }: { projectId: string }) {
   const project = useStudio((state) => state.projects.find((item) => item.id === projectId));
+  const vault = useStudio((state) => state.vaults.find((item) => item.id === project?.vaultId));
   const setWorkingFile = useStudio((state) => state.setWorkingFile);
   const setModal = useStudio((state) => state.setModal);
+  const [tree, setTree] = useState<DirEntry[] | null>(null);
+  const [error, setError] = useState("");
+  const [cwd, setCwd] = useState("");
+  useEffect(() => {
+    if (!project || !vault?.path) return;
+    let live = true;
+    void listDir(vault.path, project.folderName).then((result) => {
+      if (!live) return;
+      if (!result.ok) setError(result.error ?? "Папка не найдена");
+      else setTree(result.entries ?? []);
+    });
+    return () => {
+      live = false;
+    };
+  }, [project?.folderName, vault?.path]);
   if (!project) return null;
-  const extensions = workExtensions(useStudio((state) => state.settings));
-  const candidates = workingCandidates(project.files, extensions);
+  const here = folderAt(tree ?? [], cwd);
+  const parent = cwd.split(/[\\/]/).filter(Boolean).slice(0, -1).join("\\");
   return (
     <ModalFrame title="Рабочий файл" subtitle={project.name} onClose={() => setModal(null)}>
-      <div className="grid gap-2">
-        {candidates.length === 0 && <p className="text-sm text-muted">Нет файла включённой программы</p>}
-        {candidates.map((file) => (
+      <div className="grid max-h-96 gap-1 overflow-y-auto">
+        {cwd && (
+          <button type="button" className="rounded-2xl bg-surface-2 px-3 py-2 text-left" onClick={() => setCwd(parent)}>
+            ..
+          </button>
+        )}
+        {tree === null && !error && <p className="px-1 py-2 text-sm text-muted">Читаю папку…</p>}
+        {error && <p className="px-1 py-2 text-sm text-danger">{error}</p>}
+        {here.map((entry) => (
           <button
-            key={file}
+            key={entry.relative}
             type="button"
-            className={`rounded-2xl px-3 py-2 text-left ${project.workingFile === file ? "bg-ink text-bg" : "bg-surface-2"}`}
-            onClick={() => setWorkingFile(project.id, file)}
+            className={`rounded-2xl px-3 py-2 text-left ${entry.kind === "file" && project.workingFile === entry.relative ? "bg-ink text-bg" : "bg-surface-2"}`}
+            onClick={() => {
+              if (entry.kind === "dir") setCwd(entry.relative);
+              else setWorkingFile(project.id, entry.relative);
+            }}
           >
-            {file}
+            {entry.kind === "dir" ? `${entry.name}\\` : entry.name}
           </button>
         ))}
+        {tree && here.length === 0 && !error && <p className="px-1 py-2 text-sm text-muted">Папка пустая</p>}
       </div>
     </ModalFrame>
   );

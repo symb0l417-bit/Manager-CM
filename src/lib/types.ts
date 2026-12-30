@@ -138,6 +138,8 @@ export type ChatAttachment = {
   size: number;
 };
 
+export type ChatReaction = { emoji: string; userId: string };
+
 export type ChatMessage = {
   id: string;
   fromId: string;
@@ -148,6 +150,7 @@ export type ChatMessage = {
   editedAt?: string | null;
   replyTo?: string | null;
   attachments?: ChatAttachment[];
+  reactions?: ChatReaction[];
 };
 
 export type Filters = {

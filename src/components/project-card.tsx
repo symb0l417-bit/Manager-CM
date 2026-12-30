@@ -111,8 +111,8 @@ export function ProjectCard({ project }: { project: Project }) {
       </button>
       <button
         type="button"
-        title={candidates.length === 0 ? "В папке нет рабочего файла" : working ? working : "Выберите рабочий файл"}
-        onClick={() => candidates.length > 0 && setModal({ kind: "working", projectId: project.id })}
+        title={working ? working : "Выберите рабочий файл"}
+        onClick={() => setModal({ kind: "working", projectId: project.id })}
         className="absolute top-3 right-3 grid size-9 place-items-center rounded-full bg-surface text-ink shadow-soft"
       >
         {candidates.length === 0 ? (

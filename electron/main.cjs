@@ -3,7 +3,7 @@ const path = require("node:path");
 const http = require("node:http");
 const fsSync = require("node:fs");
 const fs = require("node:fs/promises");
-const { spawn } = require("node:child_process");
+const { spawn, execFile } = require("node:child_process");
 const cover = require("./cover.cjs");
 
 const isDev = process.env.ELECTRON_DEV === "1";
@@ -565,6 +565,92 @@ ipcMain.handle("app:pick-file", async () => {
     properties: ["openFile"],
   });
   return result.canceled ? null : result.filePaths[0];
+});
+
+ipcMain.handle("app:open-folder", async (_event, folder) => {
+  const target = String(folder || "");
+  if (!target) return { ok: false, error: "Папка не указана" };
+  try {
+    const info = await fs.stat(target);
+    if (!info.isDirectory()) return { ok: false, error: "Это не папка" };
+  } catch {
+    return { ok: false, error: "Папка не найдена" };
+  }
+  const result = await shell.openPath(target);
+  return result ? { ok: false, error: result } : { ok: true };
+});
+
+let installedCache = null;
+
+ipcMain.handle("app:installed-programs", async () => {
+  if (process.platform !== "win32") return { ok: false, error: "Список программ доступен в Windows", programs: [] };
+  if (installedCache) return { ok: true, programs: installedCache };
+  const script = `
+$ProgressPreference = 'SilentlyContinue'
+$OutputEncoding = [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false
+$ErrorActionPreference = 'SilentlyContinue'
+$out = @{}
+$keys = @(
+  'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*',
+  'HKLM:\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*',
+  'HKCU:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*'
+)
+Get-ItemProperty $keys | ForEach-Object {
+  $name = [string]$_.DisplayName
+  if (-not $name) { return }
+  $icon = [string]$_.DisplayIcon
+  $exe = ''
+  if ($icon) {
+    $exe = $icon.Trim().Trim('"')
+    $exe = ($exe -split ',')[0].Trim().Trim('"')
+  }
+  if ($exe -notmatch '\\.exe$') { return }
+  if (-not (Test-Path -LiteralPath $exe)) { return }
+  $out[$exe.ToLower()] = @{ name = $name; path = $exe }
+}
+$menus = @(
+  "$env:ProgramData\\Microsoft\\Windows\\Start Menu\\Programs",
+  "$env:APPDATA\\Microsoft\\Windows\\Start Menu\\Programs"
+)
+$shell = New-Object -ComObject WScript.Shell
+foreach ($menu in $menus) {
+  if (-not (Test-Path -LiteralPath $menu)) { continue }
+  Get-ChildItem -LiteralPath $menu -Filter *.lnk -Recurse | ForEach-Object {
+    try {
+      $target = [string]$shell.CreateShortcut($_.FullName).TargetPath
+      if ($target -match '\\.exe$' -and (Test-Path -LiteralPath $target)) {
+        $key = $target.ToLower()
+        if (-not $out.ContainsKey($key)) { $out[$key] = @{ name = $_.BaseName; path = $target } }
+      }
+    } catch {}
+  }
+}
+@($out.Values | Sort-Object name) | ConvertTo-Json -Compress
+`;
+  return await new Promise((resolve) => {
+    execFile(
+      "powershell.exe",
+      ["-NoProfile", "-NonInteractive", "-Command", script],
+      { timeout: 25000, maxBuffer: 8 * 1024 * 1024, windowsHide: true },
+      (error, stdout) => {
+        if (error) {
+          resolve({ ok: false, error: "Не удалось прочитать список программ", programs: [] });
+          return;
+        }
+        try {
+          const raw = String(stdout || "").replace(/^\uFEFF/, "").trim();
+          const parsed = raw ? JSON.parse(raw) : [];
+          const list = (Array.isArray(parsed) ? parsed : [parsed])
+            .map((item) => ({ name: String(item?.name || "").trim().slice(0, 80), path: String(item?.path || "").trim() }))
+            .filter((item) => item.name && item.path);
+          installedCache = list;
+          resolve({ ok: true, programs: list });
+        } catch {
+          resolve({ ok: false, error: "Не удалось прочитать список программ", programs: [] });
+        }
+      },
+    );
+  });
 });
 
 ipcMain.handle("app:pick-program", async () => {

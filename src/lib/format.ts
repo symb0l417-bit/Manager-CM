@@ -335,6 +335,10 @@ export function canSeeVault(user: Person, vault: Vault, roles?: RoleDef[]) {
   return vault.memberIds.includes(user.id);
 }
 
+export function sharedFilesPath(settings: { filesPath?: string; chatPath?: string }) {
+  return settings.chatPath?.trim() || settings.filesPath?.trim() || "";
+}
+
 export function normalizeExt(ext: string) {
   const clean = ext.trim().toLowerCase();
   if (!clean) return "";

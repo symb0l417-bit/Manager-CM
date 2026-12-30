@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
-import { Archive, ArchiveRestore, Copy, FileSymlink, FolderInput, FolderOpen, Play, Send, Trash2, X } from "lucide-react";
-import { filePath, formatDay, programForFile, statusLabel, typeLabel } from "@/lib/format";
+import { Archive, ArchiveRestore, ExternalLink, FileSymlink, FolderInput, FolderOpen, Play, Send, Trash2, X } from "lucide-react";
+import { filePath, formatDay, programForFile, sharedFilesPath, statusLabel, typeLabel } from "@/lib/format";
 import { can, type AccessKey } from "@/lib/access";
-import { listDir, openDefault, openInApp, readImageFile, type DirEntry } from "@/lib/fs";
+import { listDir, openDefault, openFolder, openInApp, readImageFile, type DirEntry } from "@/lib/fs";
 import { fileGlyph } from "@/lib/library";
 import { coverSrc } from "@/lib/remote";
 import { useSessionUser, useStudio } from "@/lib/store";
@@ -56,15 +56,6 @@ function DrawerBody({ projectId }: { projectId: string }) {
   const openPath = openFile ? filePath(vault, project, openFile) : "";
   const program = openFile ? programForFile(openFile, settings) : null;
   const comments = project.comments ?? [];
-
-  async function copy(path: string) {
-    try {
-      await navigator.clipboard.writeText(path);
-      pushToast("Путь скопирован");
-    } catch {
-      pushToast(path);
-    }
-  }
 
   function openApp() {
     if (!openFile) {
@@ -120,8 +111,16 @@ function DrawerBody({ projectId }: { projectId: string }) {
                 <FileSymlink className="size-5" />
               </IconButton>
             )}
-            <IconButton label="Копировать путь" onClick={() => void copy(openPath || filePath(vault, project, ""))}>
-              <Copy className="size-5" />
+            <IconButton
+              label="Открыть в проводнике"
+              onClick={() => {
+                const folder = filePath(vault, project, "").replace(/\\$/, "");
+                void openFolder(folder).then((result) => {
+                  if (!result.ok) pushToast(result.error ?? "Не удалось открыть проводник");
+                });
+              }}
+            >
+              <ExternalLink className="size-5" />
             </IconButton>
             <IconButton label="Открыть в менеджере файлов" onClick={() => openInFiles(project.id)}>
               <FolderOpen className="size-5" />
@@ -148,7 +147,7 @@ function DrawerBody({ projectId }: { projectId: string }) {
             <IconButton
               label="Отправить в чат"
               onClick={() => {
-                if (!settings.chatPath?.trim()) {
+                if (!sharedFilesPath(settings)) {
                   pushToast("Папка чата не задана");
                   return;
                 }

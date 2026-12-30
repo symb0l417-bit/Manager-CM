@@ -13,8 +13,8 @@ import {
   matchProject,
   namingVars,
   normalizeVaultPath,
-  programForFile,
   safeSegment,
+  sharedFilesPath,
   sortProjects,
   templateFileName,
   uniqueFolder,
@@ -200,6 +200,7 @@ export type StudioState = Data & {
     replyTo?: string,
   ) => void;
   editMessage: (id: string, text: string) => void;
+  reactToMessage: (id: string, emoji: string) => void;
   addVersion: (id: string, note: string) => void;
   archiveProjects: (ids: string[]) => void;
   deleteVersion: (projectId: string, versionId: string) => void;
@@ -656,7 +657,7 @@ export const useStudio = create<StudioState>()(
         const user = actorOf(state);
         const body = text.trim();
         const files = attachments ?? [];
-        const root = state.settings.chatPath?.trim() || "";
+        const root = sharedFilesPath(state.settings);
         if (!root) {
           get().pushToast("Папка чата не задана");
           return;
@@ -706,7 +707,7 @@ export const useStudio = create<StudioState>()(
         const user = actorOf(state);
         const body = text.trim();
         const message = state.messages.find((item) => item.id === id);
-        const root = state.settings.chatPath?.trim() || "";
+        const root = sharedFilesPath(state.settings);
         if (!user || !message || !body || !root) return;
         if (message.fromId !== user.id && user.role !== "admin") return;
         const peer = state.people.find((person) => person.id === message.toId);
@@ -717,6 +718,38 @@ export const useStudio = create<StudioState>()(
           const saved = await saveChat({ root, folder: chatFolder(author.name, peer.name), message: next });
           if (!saved.ok || !saved.message) {
             get().pushToast(saved.error ?? "Не удалось изменить сообщение");
+            return;
+          }
+          chatFromDisk = true;
+          applyingRemote = true;
+          useStudio.setState((current) => ({ messages: upsertMessage(current.messages, saved.message as ChatMessage) }));
+          applyingRemote = false;
+        });
+      },
+
+      reactToMessage: (id, emoji) => {
+        const state = get();
+        const user = actorOf(state);
+        const message = state.messages.find((item) => item.id === id);
+        const root = sharedFilesPath(state.settings);
+        const mark = emoji.trim();
+        if (!user || !message || !root || !mark) return;
+        if (!can(user, state.settings.roles, "chat.send")) return;
+        const author = state.people.find((person) => person.id === message.fromId);
+        const other = state.people.find((person) => person.id === message.toId);
+        if (!author || !other) return;
+        const reactions = message.reactions ?? [];
+        const exists = reactions.some((item) => item.emoji === mark && item.userId === user.id);
+        const next = {
+          ...message,
+          reactions: exists
+            ? reactions.filter((item) => !(item.emoji === mark && item.userId === user.id))
+            : [...reactions, { emoji: mark, userId: user.id }],
+        };
+        void enqueueChat(async () => {
+          const saved = await saveChat({ root, folder: chatFolder(author.name, other.name), message: next });
+          if (!saved.ok || !saved.message) {
+            get().pushToast(saved.error ?? "Не удалось поставить реакцию");
             return;
           }
           chatFromDisk = true;
@@ -1252,12 +1285,11 @@ export const useStudio = create<StudioState>()(
               const appId = (Object.keys(APP_META) as (keyof typeof APP_META)[]).find((id) =>
                 lower.endsWith(APP_META[id].ext),
               );
-              const extra = Boolean(nextFile && programForFile(nextFile, state.settings) && !appId);
-              const typeId = nextFile && appId
-                ? types.find((item) => item.appId === appId && item.id !== STORAGE_TYPE_ID)?.id ?? project.typeId
-                : nextFile && extra
-                  ? project.typeId
-                  : STORAGE_TYPE_ID;
+              const typeId = !nextFile
+                ? STORAGE_TYPE_ID
+                : appId
+                  ? types.find((item) => item.appId === appId && item.id !== STORAGE_TYPE_ID)?.id ?? project.typeId
+                  : project.typeId;
               return { ...project, workingFile: nextFile, typeId, updatedAt: new Date().toISOString() };
             }),
             modal: null,
@@ -1733,7 +1765,7 @@ export function refreshChat() {
 
 async function syncChatDisk() {
   const state = useStudio.getState();
-  const root = state.settings.chatPath?.trim() || "";
+  const root = sharedFilesPath(state.settings);
   if (!root || !state.sessionUserId) return;
   const disk = await loadChat(root);
   if (!disk.ok) return;

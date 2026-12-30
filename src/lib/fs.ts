@@ -68,6 +68,8 @@ type ElectronFs = {
   pickDirectory?: () => Promise<string | null>;
   checkDirectory?: (path: string) => Promise<{ ok: boolean; error?: string }>;
   pickProgram?: () => Promise<string | null>;
+  installedPrograms?: () => Promise<{ ok: boolean; error?: string; programs: { name: string; path: string }[] }>;
+  openFolder?: (folder: string) => Promise<{ ok: boolean; error?: string }>;
   pickFile?: () => Promise<string | null>;
   openInApp?: (input: { program: string; file?: string }) => Promise<{ ok: boolean; error?: string }>;
   openDefault?: (file: string) => Promise<{ ok: boolean; error?: string }>;
@@ -118,6 +120,18 @@ export async function pickProgram(): Promise<string | null> {
   const api = electron();
   if (api?.pickProgram) return api.pickProgram();
   return null;
+}
+
+export async function installedPrograms() {
+  const api = electron();
+  if (!api?.installedPrograms) return { ok: false as const, error: "Список программ доступен в десктопной версии", programs: [] };
+  return api.installedPrograms();
+}
+
+export async function openFolder(folder: string) {
+  const api = electron();
+  if (!api?.openFolder) return { ok: false, error: "Проводник доступен в десктопной версии" };
+  return api.openFolder(folder);
 }
 
 export async function exportPhotoshopFrame(program: string) {

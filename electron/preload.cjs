@@ -2,6 +2,8 @@ const { contextBridge, ipcRenderer, webUtils } = require("electron");
 
 contextBridge.exposeInMainWorld("electronAPI", {
   pickProgram: () => ipcRenderer.invoke("app:pick-program"),
+  installedPrograms: () => ipcRenderer.invoke("app:installed-programs"),
+  openFolder: (folder) => ipcRenderer.invoke("app:open-folder", folder),
   pickFile: () => ipcRenderer.invoke("app:pick-file"),
   filePath: (file) => {
     try {

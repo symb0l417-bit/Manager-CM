@@ -1,13 +1,25 @@
 import { useEffect, useState } from "react";
 import { format } from "date-fns";
-import { Download, Folder, Paperclip, Pencil, Send, X } from "lucide-react";
-import { formatSmart } from "@/lib/format";
+import { Download, Folder, Paperclip, Pencil, Send, Smile, X } from "lucide-react";
+import { formatSmart, sharedFilesPath } from "@/lib/format";
 import { can } from "@/lib/access";
 import { chatAssetUrl, chatFolder, openChatDir, openChatFile, pickChatFiles, saveChatFile } from "@/lib/fs";
 import { useSessionUser, useStudio } from "@/lib/store";
 import type { ChatAttachment, ChatMessage, Person, Tone } from "@/lib/types";
 import { cn } from "@/lib/cn";
 import { fieldClass } from "@/components/ui";
+
+const EMOJI = ["😀", "😁", "😂", "🤣", "😊", "😍", "😘", "😎", "🤔", "😴", "😢", "😡", "👍", "👎", "👏", "🙏", "🔥", "❤️", "💯", "🎉", "✨", "✅", "❌", "👀", "💪", "🤝", "📌", "⭐", "💡", "📎", "📁", "🎨", "🎬", "📷", "💻", "⚡", "🚀", "💬", "😅", "🙂", "😉"];
+
+function groupReactions(reactions: { emoji: string; userId: string }[] | undefined) {
+  const map = new Map<string, string[]>();
+  for (const item of reactions ?? []) {
+    const list = map.get(item.emoji) ?? [];
+    list.push(item.userId);
+    map.set(item.emoji, list);
+  }
+  return [...map.entries()];
+}
 
 const TONE: Record<Tone, string> = {
   sky: "bg-sky-soft text-sky",
@@ -56,10 +68,11 @@ export function ChatView() {
   const people = useStudio((state) => state.people);
   const messages = useStudio((state) => state.messages);
   const projects = useStudio((state) => state.projects);
-  const chatPath = useStudio((state) => state.settings.chatPath);
+  const chatPath = sharedFilesPath(useStudio((state) => state.settings));
   const roles = useStudio((state) => state.settings.roles);
   const sendMessage = useStudio((state) => state.sendMessage);
   const editMessage = useStudio((state) => state.editMessage);
+  const reactToMessage = useStudio((state) => state.reactToMessage);
   const pushToast = useStudio((state) => state.pushToast);
   const setDetail = useStudio((state) => state.setDetail);
   const maySend = Boolean(user && can(user, roles, "chat.send"));
@@ -68,6 +81,7 @@ export function ChatView() {
   const [files, setFiles] = useState<{ name: string; sourcePath: string; mime: string }[]>([]);
   const [reply, setReply] = useState<ChatMessage | null>(null);
   const [editing, setEditing] = useState<ChatMessage | null>(null);
+  const [emojiFor, setEmojiFor] = useState<string | null>(null);
   if (!user) return null;
   if (!chatPath?.trim()) {
     return (
@@ -205,7 +219,30 @@ export function ChatView() {
                           {item.editedAt ? " · изменено" : ""}
                         </p>
                       </div>
+                      {groupReactions(item.reactions).length > 0 && (
+                        <div className={cn("mt-1 flex flex-wrap gap-1", mine && "justify-end")}>
+                          {groupReactions(item.reactions).map(([emoji, users]) => (
+                            <button
+                              key={emoji}
+                              type="button"
+                              className={cn(
+                                "rounded-full px-2 py-0.5 text-xs",
+                                users.includes(user.id) ? "bg-ink text-bg" : "bg-surface-2",
+                              )}
+                              onClick={() => reactToMessage(item.id, emoji)}
+                            >
+                              {emoji} {users.length}
+                            </button>
+                          ))}
+                        </div>
+                      )}
                       <div className={cn("mt-1 flex gap-2 px-1 text-xs text-muted opacity-0 transition-opacity group-hover:opacity-100", mine && "justify-end")}>
+                        <button
+                          type="button"
+                          onClick={() => setEmojiFor((current) => (current === item.id ? null : item.id))}
+                        >
+                          Реакция
+                        </button>
                         <button
                           type="button"
                           onClick={() => {
@@ -229,6 +266,23 @@ export function ChatView() {
                           </button>
                         )}
                       </div>
+                      {emojiFor === item.id && (
+                        <div className="mt-1 grid grid-cols-8 gap-1 rounded-2xl bg-surface-2 p-2">
+                          {EMOJI.map((emoji) => (
+                            <button
+                              key={emoji}
+                              type="button"
+                              className="text-lg"
+                              onClick={() => {
+                                reactToMessage(item.id, emoji);
+                                setEmojiFor(null);
+                              }}
+                            >
+                              {emoji}
+                            </button>
+                          ))}
+                        </div>
+                      )}
                     </div>
                   </div>
                 );
@@ -281,7 +335,24 @@ export function ChatView() {
                   </button>
                 </div>
               )}
+              {emojiFor === "compose" && (
+                <div className="mb-2 grid grid-cols-8 gap-1 rounded-2xl bg-surface-2 p-2">
+                  {EMOJI.map((emoji) => (
+                    <button key={emoji} type="button" className="text-lg" onClick={() => setText((current) => `${current}${emoji}`)}>
+                      {emoji}
+                    </button>
+                  ))}
+                </div>
+              )}
               <div className="flex items-end gap-2">
+                <button
+                  type="button"
+                  aria-label="Эмодзи"
+                  className="grid size-11 shrink-0 place-items-center rounded-full bg-surface-2"
+                  onClick={() => setEmojiFor((current) => (current === "compose" ? null : "compose"))}
+                >
+                  <Smile className="size-4" strokeWidth={1.75} />
+                </button>
                 <button
                   type="button"
                   aria-label="Вложение"

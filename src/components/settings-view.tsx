@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { ACCENTS, APP_META, COVER_SOURCES, applyPattern, cleanTag, collectTags, coverRulesOf, NAME_TOKENS, namingVars, normalizeExt, workExtensions } from "@/lib/format";
-import { appVersion, pickAnyFile, pickProgram, pickRoot, uploadUpdateFile } from "@/lib/fs";
+import { appVersion, installedPrograms, pickAnyFile, pickRoot, uploadUpdateFile } from "@/lib/fs";
 import { FILE_ICONS, TYPE_ICONS, defaultFileIcons, safeSvg } from "@/lib/library";
 import { getServerUrl, fetchUpdateInfo, pingServer } from "@/lib/remote";
 import { ACCESS, USER_ACCESS, can } from "@/lib/access";
@@ -24,6 +24,70 @@ const SECTIONS = [
   { id: "canvas", label: "Холст Photoshop" },
   { id: "network", label: "Сеть" },
 ] as const;
+
+function ProgramPick({
+  value,
+  disabled,
+  onPick,
+}: {
+  value: string;
+  disabled?: boolean;
+  onPick: (path: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const [items, setItems] = useState<{ name: string; path: string }[] | null>(null);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    if (!open || items) return;
+    let live = true;
+    void installedPrograms().then((result) => {
+      if (!live) return;
+      if (!result.ok) setError(result.error ?? "Нет списка");
+      setItems(result.programs ?? []);
+    });
+    return () => {
+      live = false;
+    };
+  }, [open, items]);
+  const shown = (items ?? [])
+    .filter((item) => item.name.toLocaleLowerCase("ru").includes(query.trim().toLocaleLowerCase("ru")))
+    .slice(0, 80);
+  const current = value.split(/[\\/]/).pop() || "Не выбрана";
+  return (
+    <div>
+      <div className="flex items-center gap-2">
+        <span className="min-w-0 flex-1 truncate text-sm">{current}</span>
+        <Button type="button" variant="soft" className="shrink-0" disabled={disabled} onClick={() => setOpen((value) => !value)}>
+          {open ? "Закрыть" : "Выбрать"}
+        </Button>
+      </div>
+      {open && (
+        <div className="mt-2 grid gap-2">
+          <input className={fieldClass} value={query} placeholder="Поиск" onChange={(event) => setQuery(event.target.value)} />
+          <div className="max-h-56 overflow-y-auto rounded-2xl border border-line">
+            {error && <p className="px-3 py-2 text-sm text-danger">{error}</p>}
+            {items === null && !error && <p className="px-3 py-2 text-sm text-muted">Читаю программы…</p>}
+            {items && shown.length === 0 && !error && <p className="px-3 py-2 text-sm text-muted">Ничего не найдено</p>}
+            {shown.map((item) => (
+              <button
+                key={item.path}
+                type="button"
+                className="block w-full truncate px-3 py-2 text-left text-sm hover:bg-surface-2"
+                onClick={() => {
+                  onPick(item.path);
+                  setOpen(false);
+                }}
+              >
+                {item.name}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
 
 export function SettingsView() {
   const settings = useStudio((state) => state.settings);
@@ -187,14 +251,14 @@ export function SettingsView() {
               </div>
             </div>
             <div className="mt-6">
-              <h3 className="font-semibold">Файлы</h3>
+              <h3 className="font-semibold">Файлы и чат</h3>
               <div className="mt-3 flex gap-2">
                 <input
                   className={fieldClass}
-                  value={settings.filesPath ?? ""}
+                  value={settings.chatPath || settings.filesPath || ""}
                   disabled={!admin}
-                  placeholder="D:\\CM\\files"
-                  onChange={(event) => updateSettings({ filesPath: event.target.value })}
+                  placeholder="D:\\CM"
+                  onChange={(event) => updateSettings({ filesPath: event.target.value, chatPath: event.target.value })}
                 />
                 {admin && (
                   <Button
@@ -202,32 +266,7 @@ export function SettingsView() {
                     className="shrink-0"
                     onClick={() => {
                       void pickRoot().then((picked) => {
-                        if (picked) updateSettings({ filesPath: picked });
-                      });
-                    }}
-                  >
-                    Проводник
-                  </Button>
-                )}
-              </div>
-            </div>
-            <div className="mt-6">
-              <h3 className="font-semibold">Чат</h3>
-              <div className="mt-3 flex gap-2">
-                <input
-                  className={fieldClass}
-                  value={settings.chatPath ?? ""}
-                  disabled={!admin}
-                  placeholder="D:\\CM\\chat"
-                  onChange={(event) => updateSettings({ chatPath: event.target.value })}
-                />
-                {admin && (
-                  <Button
-                    variant="soft"
-                    className="shrink-0"
-                    onClick={() => {
-                      void pickRoot().then((picked) => {
-                        if (picked) updateSettings({ chatPath: picked });
+                        if (picked) updateSettings({ filesPath: picked, chatPath: picked });
                       });
                     }}
                   >
@@ -268,31 +307,11 @@ export function SettingsView() {
                         }
                       />
                     </div>
-                    <div className="flex gap-2">
-                      <input
-                        className={fieldClass}
-                        value={settings.appPaths[id]}
-                        disabled={!admin || !enabled}
-                        placeholder="C:\\Program Files\\Adobe\\Adobe Photoshop 2025\\Photoshop.exe"
-                        onChange={(event) =>
-                          updateSettings({ appPaths: { ...settings.appPaths, [id]: event.target.value } })
-                        }
-                      />
-                      {admin && (
-                        <Button
-                          variant="soft"
-                          className="shrink-0"
-                          disabled={!enabled}
-                          onClick={() => {
-                            void pickProgram().then((picked) => {
-                              if (picked) updateSettings({ appPaths: { ...settings.appPaths, [id]: picked } });
-                            });
-                          }}
-                        >
-                          Проводник
-                        </Button>
-                      )}
-                    </div>
+                    <ProgramPick
+                      disabled={!admin || !enabled}
+                      value={settings.appPaths[id] ?? ""}
+                      onPick={(picked) => updateSettings({ appPaths: { ...settings.appPaths, [id]: picked } })}
+                    />
                   </div>
                 );
               })}
@@ -321,30 +340,11 @@ export function SettingsView() {
                         </Button>
                       )}
                     </div>
-                    <div className="flex gap-2">
-                      <input
-                        className={fieldClass}
-                        value={settings.appPaths[program.id] ?? ""}
-                        disabled={!admin}
-                        placeholder="C:\\Program Files\\App\\app.exe"
-                        onChange={(event) =>
-                          updateSettings({ appPaths: { ...settings.appPaths, [program.id]: event.target.value } })
-                        }
-                      />
-                      {admin && (
-                        <Button
-                          variant="soft"
-                          className="shrink-0"
-                          onClick={() => {
-                            void pickProgram().then((picked) => {
-                              if (picked) updateSettings({ appPaths: { ...settings.appPaths, [program.id]: picked } });
-                            });
-                          }}
-                        >
-                          Проводник
-                        </Button>
-                      )}
-                    </div>
+                    <ProgramPick
+                      disabled={!admin}
+                      value={settings.appPaths[program.id] ?? ""}
+                      onPick={(picked) => updateSettings({ appPaths: { ...settings.appPaths, [program.id]: picked } })}
+                    />
                   </div>
                 ))}
               </div>
@@ -377,13 +377,8 @@ export function SettingsView() {
                       <option value="blender">Как Blender</option>
                     </select>
                   </div>
-                  <div className="flex gap-2">
-                    <input className={fieldClass} value={programPath} placeholder="Путь к exe на этом ПК" onChange={(event) => setProgramPath(event.target.value)} />
-                    <Button type="button" variant="soft" className="shrink-0" onClick={() => void pickProgram().then((picked) => picked && setProgramPath(picked))}>
-                      Проводник
-                    </Button>
-                    <Button type="submit" className="shrink-0">Добавить</Button>
-                  </div>
+                  <ProgramPick value={programPath} onPick={setProgramPath} />
+                  <Button type="submit" className="shrink-0" disabled={!programPath}>Добавить</Button>
                 </form>
               )}
             </div>
