@@ -1,11 +1,11 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, LayoutGrid, List } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { canSeeByGroups, canSeeVault, hello, KIND_LABEL, projectsCount, todayLabel, toneFill } from "@/lib/format";
 import { can } from "@/lib/access";
 import { useSessionUser, useStudio, useVisibleProjects } from "@/lib/store";
-import type { BoardItem, Project } from "@/lib/types";
-import { Button, EmptyState, FolderShape, fieldClass, selectClass } from "@/components/ui";
+import type { BoardItem, Person, Project, TeamGroup } from "@/lib/types";
+import { Button, EmptyState, FolderShape, ModalFrame, fieldClass, selectClass } from "@/components/ui";
 import { ProjectCard, ProjectRow } from "@/components/project-card";
 
 export function HomeView() {
@@ -242,6 +242,8 @@ function DueCalendar({ projects }: { projects: Project[] }) {
   const [kind, setKind] = useState<BoardItem["kind"]>("task");
   const [scope, setScope] = useState<BoardItem["scope"]>("local");
   const [pickedGroups, setPickedGroups] = useState<string[]>([]);
+  const [repeat, setRepeat] = useState<BoardItem["repeat"]>("");
+  const [until, setUntil] = useState("");
   const year = cursor.getFullYear();
   const month = cursor.getMonth();
   const today = dayKey(new Date());
@@ -253,7 +255,7 @@ function DueCalendar({ projects }: { projects: Project[] }) {
   const title = cursor.toLocaleDateString("ru-RU", { month: "long", year: "numeric" });
   const visibleTeam = team.filter((item) => canSeeByGroups(me, item.groupIds, groups));
   const items = [...local, ...visibleTeam].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
-  const picked = items.filter((item) => item.day === selected);
+  const picked = items.filter((item) => occursOn(item, selected));
   const assignable = me?.role === "admin" ? groups : groups.filter((group) => group.memberIds.includes(me?.id || ""));
   return (
     <section className="mt-8 overflow-hidden rounded-[28px] border border-line bg-surface">
@@ -277,19 +279,20 @@ function DueCalendar({ projects }: { projects: Project[] }) {
           if (!day) return <div key={`empty-${index}`} className={cn("min-h-28 border-b border-line/70 bg-bg/40", !edge && "border-r")} />;
           const key = `${year}-${String(month + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
           const due = projects.filter((project) => (project.dueAt || "").slice(0, 10) === key);
-          const marks = items.filter((item) => item.day === key);
+          const marks = items.filter((item) => occursOn(item, key));
           const shown = [
-            ...due.map((project) => ({ id: project.id, label: project.name, late: key < today && project.status !== "done", kind: "project" as const })),
-            ...marks.map((item) => ({ id: item.id, label: item.text, late: false, kind: item.kind })),
+            ...due.map((project) => ({ id: project.id, label: project.name, late: key < today && project.status !== "done", kind: "project" as const, done: false })),
+            ...marks.map((item) => ({ id: item.id, label: item.text, late: false, kind: item.kind, done: taskDone(item, key) })),
           ];
           return (
             <div
               key={key}
               className={cn(
-                "cal-day min-h-28 border-b border-line/70 p-1.5 text-left",
+                "cal-day min-h-28 cursor-pointer border-b border-line/70 p-1.5 text-left",
                 !edge && "border-r",
                 selected === key && "bg-sky-soft/70",
               )}
+              onClick={() => setSelected(key)}
             >
               <button
                 type="button"
@@ -308,7 +311,10 @@ function DueCalendar({ projects }: { projects: Project[] }) {
                     type="button"
                     title={entry.label}
                     className={cn("mt-1 block w-full truncate rounded-md px-1 text-left text-[11px]", entry.late ? "bg-peach-soft text-danger" : "bg-bg")}
-                    onClick={() => setDetail(entry.id)}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      setDetail(entry.id);
+                    }}
                   >
                     {entry.label}
                   </button>
@@ -321,7 +327,7 @@ function DueCalendar({ projects }: { projects: Project[] }) {
                     onClick={() => setSelected(key)}
                   >
                     <span className={cn("size-1.5 shrink-0 rounded-full", entry.kind === "note" ? "bg-lilac" : "bg-sky")} />
-                    <span className="truncate">{entry.label}</span>
+                    <span className={cn("truncate", entry.done && "text-muted line-through")}>{entry.label}</span>
                   </button>
                 ),
               )}
@@ -331,73 +337,173 @@ function DueCalendar({ projects }: { projects: Project[] }) {
         })}
       </div>
       {selected && (
-        <form
-          className="anim-rise border-t border-line bg-bg/50 p-4"
-          onSubmit={(event) => {
-            event.preventDefault();
-            addBoardItem(selected, kind, scope, text, scope === "team" ? pickedGroups : []);
-            setText("");
-          }}
+        <ModalFrame
+          wide
+          title={new Date(`${selected}T12:00:00`).toLocaleDateString("ru-RU", { day: "numeric", month: "long", weekday: "long" })}
+          onClose={() => setSelected("")}
         >
-          <p className="text-sm font-medium">{selected}</p>
-          <div className="mt-2 flex flex-wrap gap-2">
-            <input className={`${fieldClass} min-w-48 flex-1`} value={text} placeholder="Задача или заметка" onChange={(event) => setText(event.target.value)} />
-            <select className={selectClass} value={kind} onChange={(event) => setKind(event.target.value as BoardItem["kind"])}>
-              <option value="task">Задача</option>
-              <option value="note">Заметка</option>
-            </select>
-            <select className={selectClass} value={scope} onChange={(event) => setScope(event.target.value as BoardItem["scope"])}>
-              <option value="local">Только здесь</option>
-              <option value="team">Команда</option>
-            </select>
-            <Button type="submit" disabled={!text.trim()}>Добавить</Button>
-          </div>
-          {scope === "team" && assignable.length > 0 && (
-            <div className="mt-2 flex flex-wrap gap-1.5">
-              {assignable.map((group) => {
-                const on = pickedGroups.includes(group.id);
-                return (
-                  <button
-                    key={group.id}
-                    type="button"
-                    aria-pressed={on}
-                    className={on ? "rounded-full bg-ink px-3 py-1 text-xs text-bg" : "rounded-full bg-surface px-3 py-1 text-xs"}
-                    onClick={() => setPickedGroups((current) => (on ? current.filter((id) => id !== group.id) : [...current, group.id]))}
-                  >
-                    {group.name}
-                  </button>
-                );
-              })}
+          <form
+            className="grid gap-2"
+            onSubmit={(event) => {
+              event.preventDefault();
+              addBoardItem(selected, kind, scope, text, scope === "team" ? pickedGroups : [], kind === "task" ? repeat : "", until);
+              setText("");
+            }}
+          >
+            <input className={fieldClass} value={text} placeholder="Задача или заметка" onChange={(event) => setText(event.target.value)} />
+            <div className="flex flex-wrap gap-2">
+              <select className={selectClass} value={kind} onChange={(event) => setKind(event.target.value as BoardItem["kind"])}>
+                <option value="task">Задача</option>
+                <option value="note">Заметка</option>
+              </select>
+              <select className={selectClass} value={scope} onChange={(event) => setScope(event.target.value as BoardItem["scope"])}>
+                <option value="local">Лично</option>
+                <option value="team">Команда</option>
+              </select>
+              {kind === "task" && (
+                <select className={selectClass} value={repeat || ""} onChange={(event) => setRepeat(event.target.value as BoardItem["repeat"])}>
+                  <option value="">Без повтора</option>
+                  <option value="day">Каждый день</option>
+                  <option value="week">Каждую неделю</option>
+                  <option value="month">Каждый месяц</option>
+                </select>
+              )}
+              {kind === "task" && repeat && (
+                <input className={selectClass} type="date" value={until} min={selected} onChange={(event) => setUntil(event.target.value)} />
+              )}
+              <Button type="submit" disabled={!text.trim()}>Добавить</Button>
             </div>
-          )}
-          <ul className="mt-3 grid gap-1">
-            {picked.map((item) => {
-              const mine = item.userId === sessionId;
-              const author = people.find((person) => person.id === item.userId)?.name ?? "";
-              const names = (item.groupIds ?? []).map((id) => groups.find((group) => group.id === id)?.name).filter(Boolean);
-              return (
-                <li key={item.id} className="flex items-center gap-2 rounded-2xl px-1 py-1 text-sm">
-                  {item.kind === "task" ? (
-                    <button type="button" aria-label={item.done ? "Снять" : "Готово"} className="grid size-5 place-items-center rounded-full border border-line" onClick={() => toggleBoardItem(item.id)}>
-                      {item.done ? "✓" : ""}
+            {scope === "team" && assignable.length > 0 && (
+              <div className="flex flex-wrap gap-1.5">
+                {assignable.map((group) => {
+                  const on = pickedGroups.includes(group.id);
+                  return (
+                    <button
+                      key={group.id}
+                      type="button"
+                      aria-pressed={on}
+                      className={on ? "rounded-full bg-ink px-3 py-1 text-xs text-bg" : "rounded-full bg-surface-2 px-3 py-1 text-xs"}
+                      onClick={() => setPickedGroups((current) => (on ? current.filter((id) => id !== group.id) : [...current, group.id]))}
+                    >
+                      {group.name}
                     </button>
-                  ) : (
-                    <span className="size-2 rounded-full bg-lilac" />
-                  )}
-                  <span className={cn("min-w-0 flex-1 truncate", item.done && "text-muted line-through")}>{item.text}</span>
-                  <span className="shrink-0 text-xs text-muted">
-                    {item.scope === "team" ? author || "Команда" : "Здесь"}
-                    {names.length ? ` · ${names.join(", ")}` : ""}
-                  </span>
-                  {(item.scope === "local" || mine || me?.role === "admin") && (
-                    <button type="button" className="text-xs text-danger" onClick={() => removeBoardItem(item.id)}>Удалить</button>
-                  )}
+                  );
+                })}
+              </div>
+            )}
+          </form>
+          <DayList title="Проекты" empty="Нет проектов">
+            {projects
+              .filter((project) => (project.dueAt || "").slice(0, 10) === selected)
+              .map((project) => (
+                <li key={project.id} className="flex items-center gap-2 py-1 text-sm">
+                  <button type="button" className="min-w-0 flex-1 truncate text-left font-medium" onClick={() => setDetail(project.id)}>
+                    {project.name}
+                  </button>
                 </li>
-              );
-            })}
-          </ul>
-        </form>
+              ))}
+          </DayList>
+          <DayList title="Задачи" empty="Нет задач">
+            {picked.filter((item) => item.kind === "task").map((item) => (
+              <DayRow key={item.id} item={item} day={selected} people={people} groups={groups} sessionId={sessionId} admin={me?.role === "admin"} onToggle={toggleBoardItem} onRemove={removeBoardItem} />
+            ))}
+          </DayList>
+          <DayList title="Заметки" empty="Нет заметок">
+            {picked.filter((item) => item.kind === "note").map((item) => (
+              <DayRow key={item.id} item={item} day={selected} people={people} groups={groups} sessionId={sessionId} admin={me?.role === "admin"} onToggle={toggleBoardItem} onRemove={removeBoardItem} />
+            ))}
+          </DayList>
+        </ModalFrame>
       )}
     </section>
   );
+}
+
+function DayList({ title, empty, children }: { title: string; empty: string; children: ReactNode }) {
+  const list = Array.isArray(children) ? children.filter(Boolean) : children ? [children] : [];
+  return (
+    <section className="mt-4">
+      <h3 className="text-sm font-semibold">{title}</h3>
+      {list.length === 0 ? <p className="mt-1 text-sm text-muted">{empty}</p> : <ul className="mt-1">{children}</ul>}
+    </section>
+  );
+}
+
+function DayRow({
+  item,
+  day,
+  people,
+  groups,
+  sessionId,
+  admin,
+  onToggle,
+  onRemove,
+}: {
+  item: BoardItem;
+  day: string;
+  people: Person[];
+  groups: TeamGroup[];
+  sessionId: string | null;
+  admin: boolean;
+  onToggle: (id: string, day?: string) => void;
+  onRemove: (id: string) => void;
+}) {
+  const done = taskDone(item, day);
+  const mine = item.userId === sessionId;
+  const author = people.find((person) => person.id === item.userId)?.name ?? "";
+  const names = (item.groupIds ?? []).map((id) => groups.find((group) => group.id === id)?.name).filter(Boolean);
+  const repeatLabel = item.repeat === "day" ? "каждый день" : item.repeat === "week" ? "каждую неделю" : item.repeat === "month" ? "каждый месяц" : "";
+  return (
+    <li className="flex items-center gap-2 py-1 text-sm">
+      {item.kind === "task" ? (
+        <button type="button" aria-label={done ? "Снять" : "Готово"} className="grid size-5 place-items-center rounded-full border border-line" onClick={() => onToggle(item.id, day)}>
+          {done ? "✓" : ""}
+        </button>
+      ) : (
+        <span className="size-2 rounded-full bg-lilac" />
+      )}
+      <span className={cn("min-w-0 flex-1 truncate", done && "text-muted line-through")}>{item.text}</span>
+      <span className="shrink-0 text-xs text-muted">
+        {item.scope === "team" ? author || "Команда" : "Лично"}
+        {repeatLabel ? ` · ${repeatLabel}` : ""}
+        {names.length ? ` · ${names.join(", ")}` : ""}
+      </span>
+      {(item.scope === "local" || mine || admin) && (
+        <button type="button" className="text-xs text-danger" onClick={() => onRemove(item.id)}>Удалить</button>
+      )}
+    </li>
+  );
+}
+
+function parseDay(key: string) {
+  const [year, month, day] = key.split("-").map(Number);
+  return new Date(year, (month || 1) - 1, day || 1);
+}
+
+function occursOn(item: BoardItem, key: string) {
+  if (!key || key < item.day) return false;
+  if (!item.repeat) return item.day === key;
+  const end = item.until && item.until >= item.day ? item.until : "";
+  if (end && key > end) return false;
+  if (!end) {
+    const cap = parseDay(item.day);
+    cap.setDate(cap.getDate() + 90);
+    const limit = `${cap.getFullYear()}-${String(cap.getMonth() + 1).padStart(2, "0")}-${String(cap.getDate()).padStart(2, "0")}`;
+    if (key > limit) return false;
+  }
+  if (item.repeat === "day") return true;
+  const from = parseDay(item.day);
+  const to = parseDay(key);
+  if (item.repeat === "week") return from.getDay() === to.getDay();
+  if (item.repeat === "month") {
+    const last = new Date(to.getFullYear(), to.getMonth() + 1, 0).getDate();
+    return to.getDate() === Math.min(from.getDate(), last);
+  }
+  return false;
+}
+
+function taskDone(item: BoardItem, key: string) {
+  if (item.kind !== "task") return false;
+  if (item.repeat) return (item.doneDays ?? []).includes(key);
+  return Boolean(item.done);
 }

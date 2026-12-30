@@ -805,12 +805,18 @@ function applyOp(op, user) {
     if (!text || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return null;
     const allowed = new Set((Array.isArray(db.settings?.groups) ? db.settings.groups : []).map((group) => group && group.id).filter(Boolean));
     const groupIds = [...new Set((Array.isArray(value.groupIds) ? value.groupIds : []).map((item) => String(item || "")).filter((item) => allowed.has(item)))].slice(0, 12);
+    const repeat = value.repeat === "day" || value.repeat === "week" || value.repeat === "month" ? value.repeat : "";
+    const until = /^\d{4}-\d{2}-\d{2}$/.test(String(value.until || "")) ? String(value.until).slice(0, 10) : "";
+    const doneDays = [...new Set((Array.isArray(value.doneDays) ? value.doneDays : []).map((item) => String(item || "").slice(0, 10)).filter((item) => /^\d{4}-\d{2}-\d{2}$/.test(item)))].slice(0, 400);
     value = {
       id,
       day,
       kind: value.kind === "note" ? "note" : "task",
       text,
       done: Boolean(value.done),
+      repeat,
+      until: repeat ? until : "",
+      doneDays: repeat ? doneDays : [],
       scope: "team",
       groupIds,
       userId: prev?.userId || user.id,

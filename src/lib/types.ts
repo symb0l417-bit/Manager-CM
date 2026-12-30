@@ -154,6 +154,9 @@ export type BoardItem = {
   kind: "task" | "note";
   text: string;
   done?: boolean;
+  repeat?: "" | "day" | "week" | "month";
+  until?: string | null;
+  doneDays?: string[];
   scope: "local" | "team";
   groupIds?: string[];
   userId: string;

@@ -181,8 +181,8 @@ export type StudioState = Data & {
   setModal: (modal: Modal | null) => void;
   closeTransient: () => void;
   pushToast: (text: string) => void;
-  addBoardItem: (day: string, kind: BoardItem["kind"], scope: BoardItem["scope"], text: string, groupIds?: string[]) => void;
-  toggleBoardItem: (id: string) => void;
+  addBoardItem: (day: string, kind: BoardItem["kind"], scope: BoardItem["scope"], text: string, groupIds?: string[], repeat?: BoardItem["repeat"], until?: string) => void;
+  toggleBoardItem: (id: string, day?: string) => void;
   removeBoardItem: (id: string) => void;
   toggleTheme: () => void;
   updateSettings: (patch: Partial<Settings>) => void;
@@ -449,17 +449,30 @@ export const useStudio = create<StudioState>()(
           set((state) => ({ toasts: state.toasts.filter((toast) => toast.id !== id) }));
         }, 2800);
       },
-      addBoardItem: (day, kind, scope, text, groupIds) => {
+      addBoardItem: (day, kind, scope, text, groupIds, repeat, until) => {
         const user = actorOf(get());
         const body = text.trim().slice(0, 280);
         if (!user || !body || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return;
         const groups = scope === "team" ? (groupIds ?? []).slice(0, 12) : [];
+        const cycle = kind === "task" && (repeat === "day" || repeat === "week" || repeat === "month") ? repeat : "";
+        let end = "";
+        if (cycle) {
+          if (until && /^\d{4}-\d{2}-\d{2}$/.test(until) && until >= day) end = until;
+          else {
+            const date = new Date(`${day}T12:00:00`);
+            date.setDate(date.getDate() + 90);
+            end = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+          }
+        }
         const item: BoardItem = {
           id: uid(),
           day,
           kind,
           text: body,
           done: false,
+          repeat: cycle,
+          until: end || null,
+          doneDays: [],
           scope,
           groupIds: groups,
           userId: user.id,
@@ -473,15 +486,23 @@ export const useStudio = create<StudioState>()(
         }
         set({ notes: [...get().notes, { ...item, scope: "team" }] });
       },
-      toggleBoardItem: (id) => {
+      toggleBoardItem: (id, day) => {
+        const flip = (item: BoardItem) => {
+          if (item.id !== id) return item;
+          if (item.repeat && day) {
+            const has = (item.doneDays ?? []).includes(day);
+            return { ...item, doneDays: has ? (item.doneDays ?? []).filter((entry) => entry !== day) : [...(item.doneDays ?? []), day] };
+          }
+          return { ...item, done: !item.done };
+        };
         const local = get().boardLocal.find((item) => item.id === id);
         if (local) {
-          const next = get().boardLocal.map((item) => (item.id === id ? { ...item, done: !item.done } : item));
+          const next = get().boardLocal.map(flip);
           writeLocalBoard(next);
           set({ boardLocal: next });
           return;
         }
-        set({ notes: get().notes.map((item) => (item.id === id ? { ...item, done: !item.done } : item)) });
+        set({ notes: get().notes.map(flip) });
       },
       removeBoardItem: (id) => {
         if (get().boardLocal.some((item) => item.id === id)) {
