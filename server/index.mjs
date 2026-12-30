@@ -20,6 +20,7 @@ function seed() {
     types: [],
     projects: [],
     messages: [],
+    notes: [],
     settings: {
       theme: "light",
       accent: "sky",
@@ -177,6 +178,10 @@ async function load() {
     if (!Array.isArray(db.vaults)) db.vaults = [];
     if (!Array.isArray(db.types)) db.types = [];
     if (!Array.isArray(db.people)) db.people = seed().people;
+    if (!Array.isArray(db.notes)) {
+      db.notes = [];
+      dirty = true;
+    }
     const embeddedMessages = Array.isArray(db.messages) ? db.messages : [];
     const storedMessages = await readChat();
     db.messages = storedMessages ?? embeddedMessages;
@@ -232,6 +237,7 @@ function publicState() {
     types: db.types,
     projects: db.projects,
     messages: Array.isArray(db.messages) ? db.messages : [],
+    notes: Array.isArray(db.notes) ? db.notes : [],
     settings: db.settings,
   };
 }
@@ -715,7 +721,7 @@ function applyOp(op, user) {
     db.settings = next;
     return { kind: "put", bucket: "settings", id: "settings", value: sharedSettings(db.settings) };
   }
-  const buckets = ["people", "vaults", "types", "projects", "messages"];
+  const buckets = ["people", "vaults", "types", "projects", "messages", "notes"];
   if (!op || !buckets.includes(op.bucket) || (op.kind !== "put" && op.kind !== "del")) return null;
   if (op.bucket === "messages") return null;
   if (op.bucket === "types" && !allows(user, "type.edit")) return null;
@@ -737,6 +743,10 @@ function applyOp(op, user) {
     if (op.bucket === "messages") {
       const prev = db.messages.find((item) => item && item.id === id);
       if (prev && prev.fromId !== user.id && user.role !== "admin") return null;
+    }
+    if (op.bucket === "notes") {
+      const prev = db.notes.find((item) => item && item.id === id);
+      if (prev && prev.userId !== user.id && user.role !== "admin") return null;
     }
     db[op.bucket] = db[op.bucket].filter((item) => item && item.id !== id);
     return { kind: "del", bucket: op.bucket, id };
@@ -766,6 +776,23 @@ function applyOp(op, user) {
       };
       if (!value.toId || value.toId === user.id || (!value.text && !value.projectId && attachments.length === 0)) return null;
     }
+  }
+  if (op.bucket === "notes") {
+    const prev = (db.notes || []).find((item) => item && item.id === id);
+    if (prev && prev.userId !== user.id && user.role !== "admin") return null;
+    const text = String(value.text || "").trim().slice(0, 280);
+    const day = String(value.day || "").slice(0, 10);
+    if (!text || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return null;
+    value = {
+      id,
+      day,
+      kind: value.kind === "note" ? "note" : "task",
+      text,
+      done: Boolean(value.done),
+      scope: "team",
+      userId: prev?.userId || user.id,
+      createdAt: String(prev?.createdAt || value.createdAt || new Date().toISOString()),
+    };
   }
   if (op.bucket === "people") {
     const prev = db.people.find((item) => item.id === id);

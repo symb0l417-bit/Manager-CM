@@ -4,8 +4,8 @@ import { cn } from "@/lib/cn";
 import { canSeeVault, hello, KIND_LABEL, projectsCount, todayLabel, toneFill } from "@/lib/format";
 import { can } from "@/lib/access";
 import { useSessionUser, useStudio, useVisibleProjects } from "@/lib/store";
-import type { Project } from "@/lib/types";
-import { Button, EmptyState, FolderShape } from "@/components/ui";
+import type { BoardItem, Project } from "@/lib/types";
+import { Button, EmptyState, FolderShape, fieldClass, selectClass } from "@/components/ui";
 import { ProjectCard, ProjectRow } from "@/components/project-card";
 
 export function HomeView() {
@@ -202,7 +202,19 @@ function TodayFeed({ projects }: { projects: Project[] }) {
 
 function DueCalendar({ projects }: { projects: Project[] }) {
   const setDetail = useStudio((state) => state.setDetail);
+  const local = useStudio((state) => state.boardLocal);
+  const team = useStudio((state) => state.notes);
+  const people = useStudio((state) => state.people);
+  const sessionId = useStudio((state) => state.sessionUserId);
+  const me = useSessionUser();
+  const addBoardItem = useStudio((state) => state.addBoardItem);
+  const toggleBoardItem = useStudio((state) => state.toggleBoardItem);
+  const removeBoardItem = useStudio((state) => state.removeBoardItem);
   const [cursor, setCursor] = useState(() => new Date());
+  const [selected, setSelected] = useState("");
+  const [text, setText] = useState("");
+  const [kind, setKind] = useState<BoardItem["kind"]>("task");
+  const [scope, setScope] = useState<BoardItem["scope"]>("local");
   const year = cursor.getFullYear();
   const month = cursor.getMonth();
   const today = dayKey(new Date());
@@ -212,15 +224,17 @@ function DueCalendar({ projects }: { projects: Project[] }) {
   const cells: Array<number | null> = [...Array(pad).fill(null), ...Array.from({ length: count }, (_, index) => index + 1)];
   while (cells.length % 7) cells.push(null);
   const title = cursor.toLocaleDateString("ru-RU", { month: "long", year: "numeric" });
+  const items = [...local, ...team].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  const picked = items.filter((item) => item.day === selected);
   return (
     <section className="mt-8">
       <div className="mb-3 flex items-center justify-between gap-3">
         <h2 className="text-lg font-semibold capitalize">{title}</h2>
         <div className="flex gap-1">
-          <button type="button" aria-label="Предыдущий месяц" className="grid size-9 place-items-center rounded-full bg-surface" onClick={() => setCursor(new Date(year, month - 1, 1))}>
+          <button type="button" aria-label="Предыдущий месяц" className="ui-press grid size-9 place-items-center rounded-full bg-surface" onClick={() => setCursor(new Date(year, month - 1, 1))}>
             <ChevronLeft className="size-4" />
           </button>
-          <button type="button" aria-label="Следующий месяц" className="grid size-9 place-items-center rounded-full bg-surface" onClick={() => setCursor(new Date(year, month + 1, 1))}>
+          <button type="button" aria-label="Следующий месяц" className="ui-press grid size-9 place-items-center rounded-full bg-surface" onClick={() => setCursor(new Date(year, month + 1, 1))}>
             <ChevronRight className="size-4" />
           </button>
         </div>
@@ -235,28 +249,90 @@ function DueCalendar({ projects }: { projects: Project[] }) {
           if (!day) return <div key={`empty-${index}`} />;
           const key = `${year}-${String(month + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
           const due = projects.filter((project) => (project.dueAt || "").slice(0, 10) === key);
+          const marks = items.filter((item) => item.day === key);
+          const shown = [
+            ...due.map((project) => ({ id: project.id, label: project.name, late: key < today && project.status !== "done", kind: "project" as const })),
+            ...marks.map((item) => ({ id: item.id, label: item.text, late: false, kind: item.kind })),
+          ];
           return (
-            <div key={key} className={cn("cal-day min-h-20 rounded-2xl bg-surface p-1.5 text-left", key === today && "ring-1 ring-sky")}>
-              <div className="text-xs font-semibold">{day}</div>
-              {due.slice(0, 2).map((project) => {
-                const late = key < today && project.status !== "done";
-                return (
+            <div key={key} className={cn("cal-day min-h-24 rounded-2xl bg-surface p-1.5 text-left", key === today && "ring-1 ring-sky", selected === key && "ring-2 ring-ink")}>
+              <button type="button" className="text-xs font-semibold" onClick={() => setSelected(key)}>
+                {day}
+              </button>
+              {shown.slice(0, 2).map((entry) =>
+                entry.kind === "project" ? (
                   <button
-                    key={project.id}
+                    key={entry.id}
                     type="button"
-                    title={project.name}
-                    className={cn("mt-1 block w-full truncate rounded-lg px-1 text-left text-[11px]", late ? "bg-peach-soft text-danger" : "bg-surface-2")}
-                    onClick={() => setDetail(project.id)}
+                    title={entry.label}
+                    className={cn("mt-1 block w-full truncate rounded-lg px-1 text-left text-[11px]", entry.late ? "bg-peach-soft text-danger" : "bg-surface-2")}
+                    onClick={() => setDetail(entry.id)}
                   >
-                    {project.name}
+                    {entry.label}
                   </button>
-                );
-              })}
-              {due.length > 2 && <div className="mt-1 px-1 text-[11px] text-muted">+{due.length - 2}</div>}
+                ) : (
+                  <button
+                    key={entry.id}
+                    type="button"
+                    title={entry.label}
+                    className={cn("mt-1 block w-full truncate rounded-lg px-1 text-left text-[11px]", entry.kind === "note" ? "bg-lilac-soft" : "bg-sky-soft")}
+                    onClick={() => setSelected(key)}
+                  >
+                    {entry.label}
+                  </button>
+                ),
+              )}
+              {shown.length > 2 && <div className="mt-1 px-1 text-[11px] text-muted">+{shown.length - 2}</div>}
             </div>
           );
         })}
       </div>
+      {selected && (
+        <form
+          className="anim-rise mt-3 rounded-3xl bg-surface p-3"
+          onSubmit={(event) => {
+            event.preventDefault();
+            addBoardItem(selected, kind, scope, text);
+            setText("");
+          }}
+        >
+          <p className="text-sm font-medium">{selected}</p>
+          <div className="mt-2 flex flex-wrap gap-2">
+            <input className={`${fieldClass} min-w-48 flex-1`} value={text} placeholder="Задача или заметка" onChange={(event) => setText(event.target.value)} />
+            <select className={selectClass} value={kind} onChange={(event) => setKind(event.target.value as BoardItem["kind"])}>
+              <option value="task">Задача</option>
+              <option value="note">Заметка</option>
+            </select>
+            <select className={selectClass} value={scope} onChange={(event) => setScope(event.target.value as BoardItem["scope"])}>
+              <option value="local">Только здесь</option>
+              <option value="team">Команда</option>
+            </select>
+            <Button type="submit" disabled={!text.trim()}>Добавить</Button>
+          </div>
+          <ul className="mt-3 grid gap-1">
+            {picked.map((item) => {
+              const mine = item.userId === sessionId;
+              const author = people.find((person) => person.id === item.userId)?.name ?? "";
+              return (
+                <li key={item.id} className="flex items-center gap-2 rounded-2xl px-1 py-1 text-sm">
+                  {item.kind === "task" ? (
+                    <button type="button" aria-label={item.done ? "Снять" : "Готово"} className="grid size-5 place-items-center rounded-full border border-line" onClick={() => toggleBoardItem(item.id)}>
+                      {item.done ? "✓" : ""}
+                    </button>
+                  ) : (
+                    <span className="size-2 rounded-full bg-lilac" />
+                  )}
+                  <span className={cn("min-w-0 flex-1 truncate", item.done && "text-muted line-through")}>{item.text}</span>
+                  <span className="shrink-0 text-xs text-muted">{item.scope === "team" ? author || "Команда" : "Здесь"}</span>
+                  {(item.scope === "local" || mine || me?.role === "admin") && (
+                    <button type="button" className="text-xs text-danger" onClick={() => removeBoardItem(item.id)}>Удалить</button>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        </form>
+      )}
     </section>
   );
 }

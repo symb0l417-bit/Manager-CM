@@ -11,6 +11,7 @@ export type RemoteState = {
   projects: unknown[];
   settings: unknown;
   messages?: unknown[];
+  notes?: unknown[];
 };
 
 export function getServerUrl() {
@@ -108,7 +109,7 @@ export async function pullState() {
   return (await request("/api/state")) as RemoteState;
 }
 
-export type SyncBucket = "people" | "vaults" | "types" | "projects" | "messages" | "settings";
+export type SyncBucket = "people" | "vaults" | "types" | "projects" | "messages" | "notes" | "settings";
 
 export type SyncOp = {
   kind: "put" | "del";

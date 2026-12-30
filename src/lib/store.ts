@@ -33,6 +33,7 @@ import {
   defaultFilters,
   type ChatMessage,
   type ChatRead,
+  type BoardItem,
   type Filters,
   type Modal,
   type Person,
@@ -148,6 +149,8 @@ type Data = ReturnType<typeof createSeed>;
 export type StudioState = Data & {
   messages: ChatMessage[];
   chatReads: ChatRead[];
+  notes: BoardItem[];
+  boardLocal: BoardItem[];
   hydrated: boolean;
   sessionUserId: string | null;
   view: ViewId;
@@ -177,6 +180,9 @@ export type StudioState = Data & {
   setModal: (modal: Modal | null) => void;
   closeTransient: () => void;
   pushToast: (text: string) => void;
+  addBoardItem: (day: string, kind: BoardItem["kind"], scope: BoardItem["scope"], text: string) => void;
+  toggleBoardItem: (id: string) => void;
+  removeBoardItem: (id: string) => void;
   toggleTheme: () => void;
   updateSettings: (patch: Partial<Settings>) => void;
   rememberTag: (tag: string) => void;
@@ -264,6 +270,20 @@ const blankSettings = {
   fileIcons: {},
 };
 
+function readLocalBoard(): BoardItem[] {
+  try {
+    const parsed = JSON.parse(localStorage.getItem("cm-board") || "[]") as BoardItem[];
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((item) => item && item.id && item.day && item.text).slice(-400);
+  } catch {
+    return [];
+  }
+}
+
+function writeLocalBoard(items: BoardItem[]) {
+  localStorage.setItem("cm-board", JSON.stringify(items));
+}
+
 export const useStudio = create<StudioState>()(
   persist(
     (set, get) => ({
@@ -273,6 +293,8 @@ export const useStudio = create<StudioState>()(
       projects: [],
       messages: [],
       chatReads: [],
+      notes: [],
+      boardLocal: readLocalBoard(),
       settings: blankSettings,
       deletedIds: { vaults: [], projects: [] },
       hydrated: false,
@@ -358,7 +380,7 @@ export const useStudio = create<StudioState>()(
         resetChatSeen();
         setToken("");
         revision = 0;
-        synced = { people: [], vaults: [], types: [], projects: [], messages: [] };
+        synced = { people: [], vaults: [], types: [], projects: [], messages: [], notes: [] };
         syncedSettings = "";
         syncedRoles = "[]";
         syncedCatalog = "[]";
@@ -372,6 +394,7 @@ export const useStudio = create<StudioState>()(
           projects: [],
           messages: [],
           chatReads: [],
+          notes: [],
           types: [storageType(get().settings.folderPattern)],
           deletedIds: { vaults: [], projects: [] },
           detailId: null,
@@ -423,6 +446,47 @@ export const useStudio = create<StudioState>()(
         setTimeout(() => {
           set((state) => ({ toasts: state.toasts.filter((toast) => toast.id !== id) }));
         }, 2800);
+      },
+      addBoardItem: (day, kind, scope, text) => {
+        const user = actorOf(get());
+        const body = text.trim().slice(0, 280);
+        if (!user || !body || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return;
+        const item: BoardItem = {
+          id: uid(),
+          day,
+          kind,
+          text: body,
+          done: false,
+          scope,
+          userId: user.id,
+          createdAt: new Date().toISOString(),
+        };
+        if (scope === "local") {
+          const next = [...get().boardLocal, item].slice(-400);
+          writeLocalBoard(next);
+          set({ boardLocal: next });
+          return;
+        }
+        set({ notes: [...get().notes, { ...item, scope: "team" }] });
+      },
+      toggleBoardItem: (id) => {
+        const local = get().boardLocal.find((item) => item.id === id);
+        if (local) {
+          const next = get().boardLocal.map((item) => (item.id === id ? { ...item, done: !item.done } : item));
+          writeLocalBoard(next);
+          set({ boardLocal: next });
+          return;
+        }
+        set({ notes: get().notes.map((item) => (item.id === id ? { ...item, done: !item.done } : item)) });
+      },
+      removeBoardItem: (id) => {
+        if (get().boardLocal.some((item) => item.id === id)) {
+          const next = get().boardLocal.filter((item) => item.id !== id);
+          writeLocalBoard(next);
+          set({ boardLocal: next });
+          return;
+        }
+        set({ notes: get().notes.filter((item) => item.id !== id) });
       },
       toggleTheme: () =>
         set((state) => ({
@@ -1600,12 +1664,13 @@ export const useStudio = create<StudioState>()(
 let applyingRemote = false;
 let revision = 0;
 let pushTimer: ReturnType<typeof setTimeout> | undefined;
-let synced: Record<"people" | "vaults" | "types" | "projects" | "messages", Array<{ id: string }>> = {
+let synced: Record<"people" | "vaults" | "types" | "projects" | "messages" | "notes", Array<{ id: string }>> = {
   people: [],
   vaults: [],
   types: [],
   projects: [],
   messages: [],
+  notes: [],
 };
 
 let syncedPasswords = new Map<string, string>();
@@ -1712,6 +1777,7 @@ function collectOps(state: StudioState): SyncOp[] {
     ...diffBucket("vaults", state.vaults.filter((item) => !dead.has(`vaults:${item.id}`))),
     ...diffBucket("types", state.types),
     ...diffBucket("projects", state.projects.filter((item) => !dead.has(`projects:${item.id}`))),
+    ...diffBucket("notes", state.notes),
   ].filter((op) => !(op.kind === "put" && dead.has(`${op.bucket}:${op.id}`)));
   for (const id of state.deletedIds?.vaults ?? []) {
     if (!ops.some((op) => op.kind === "del" && op.bucket === "vaults" && op.id === id)) {
@@ -1817,6 +1883,7 @@ function applyServerSnapshot(remoteState: {
   projects: unknown[];
   settings: unknown;
   messages?: unknown[];
+  notes?: unknown[];
 }) {
   const local = useStudio.getState();
   const remotePeople = remoteState.people as StudioState["people"];
@@ -1843,6 +1910,7 @@ function applyServerSnapshot(remoteState: {
   const messages = chatFromDisk
     ? local.messages
     : ((Array.isArray(remoteState.messages) ? remoteState.messages : []) as ChatMessage[]);
+  const notes = (Array.isArray(remoteState.notes) ? remoteState.notes : local.notes) as BoardItem[];
   applyingRemote = true;
   useStudio.setState({
     people,
@@ -1850,6 +1918,7 @@ function applyServerSnapshot(remoteState: {
     types,
     projects,
     messages,
+    notes,
     settings: nextSettings,
   });
   synced = {
@@ -1858,6 +1927,7 @@ function applyServerSnapshot(remoteState: {
     types: remoteTypes.map((item) => wireItem("types", item)),
     projects: projects.map((item) => wireItem("projects", item)),
     messages: messages.map((item) => wireItem("messages", item)),
+    notes: notes.map((item) => wireItem("notes", item)),
   };
   const remoteSettings = (remoteState.settings && typeof remoteState.settings === "object"
     ? remoteState.settings
@@ -2101,6 +2171,7 @@ useStudio.subscribe((state, prev) => {
     state.vaults === prev.vaults &&
     state.types === prev.types &&
     state.projects === prev.projects &&
+    state.notes === prev.notes &&
     state.settings === prev.settings
   ) {
     return;

@@ -140,6 +140,17 @@ export type Settings = {
   roles?: RoleDef[];
 };
 
+export type BoardItem = {
+  id: string;
+  day: string;
+  kind: "task" | "note";
+  text: string;
+  done?: boolean;
+  scope: "local" | "team";
+  userId: string;
+  createdAt: string;
+};
+
 export type ChatAttachment = {
   id: string;
   name: string;

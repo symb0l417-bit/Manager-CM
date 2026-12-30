@@ -189,37 +189,39 @@ function DrawerBody({ projectId }: { projectId: string }) {
           </div>
 
           <div className="mt-4 grid gap-3 sm:grid-cols-2">
-            <label className="block text-sm">
-              <span className="mb-1 block font-medium">Статус</span>
-              <select
-                className={fieldClass}
-                value={project.status}
-                disabled={!allow("project.edit")}
-                onChange={(event) => updateProject(project.id, { status: event.target.value as Status })}
-              >
-                <option value="draft">{statusLabel("draft")}</option>
-                <option value="progress">{statusLabel("progress")}</option>
-                <option value="review">{statusLabel("review")}</option>
-                <option value="done">{statusLabel("done")}</option>
-              </select>
-            </label>
-            <div className="text-sm">
-              <p className="font-medium">Даты</p>
-              <p className="mt-2 text-muted">Создан {formatDay(project.createdAt)}</p>
-              <p className="text-muted">Изменён {formatDay(project.updatedAt)}</p>
-              <label className="mt-2 block">
-                <span className="text-muted">Срок</span>
+            <div className="grid content-start gap-3">
+              <label className="block text-sm">
+                <span className="mb-1 block font-medium">Статус</span>
+                <select
+                  className={fieldClass}
+                  value={project.status}
+                  disabled={!allow("project.edit")}
+                  onChange={(event) => updateProject(project.id, { status: event.target.value as Status })}
+                >
+                  <option value="draft">{statusLabel("draft")}</option>
+                  <option value="progress">{statusLabel("progress")}</option>
+                  <option value="review">{statusLabel("review")}</option>
+                  <option value="done">{statusLabel("done")}</option>
+                </select>
+              </label>
+              <label className="block text-sm">
+                <span className="mb-1 block font-medium">Срок</span>
                 <input
                   type="date"
-                  className={`${fieldClass} mt-1`}
+                  className={fieldClass}
                   value={(project.dueAt || "").slice(0, 10)}
                   disabled={!allow("project.edit")}
                   onChange={(event) => updateProject(project.id, { dueAt: event.target.value || null })}
                 />
               </label>
               {dueState(project.dueAt, project.status, project.archived)?.late && (
-                <p className="mt-1 font-semibold text-danger">Просрочен {formatDue(project.dueAt || "")}</p>
+                <p className="text-sm font-semibold text-danger">Просрочен {formatDue(project.dueAt || "")}</p>
               )}
+            </div>
+            <div className="text-sm">
+              <p className="font-medium">Даты</p>
+              <p className="mt-2 text-muted">Создан {formatDay(project.createdAt)}</p>
+              <p className="text-muted">Изменён {formatDay(project.updatedAt)}</p>
             </div>
           </div>
 
