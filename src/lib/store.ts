@@ -32,6 +32,7 @@ import { fitCover } from "@/lib/media";
 import {
   defaultFilters,
   type ChatMessage,
+  type ChatRead,
   type Filters,
   type Modal,
   type Person,
@@ -146,6 +147,7 @@ type Data = ReturnType<typeof createSeed>;
 
 export type StudioState = Data & {
   messages: ChatMessage[];
+  chatReads: ChatRead[];
   hydrated: boolean;
   sessionUserId: string | null;
   view: ViewId;
@@ -270,6 +272,7 @@ export const useStudio = create<StudioState>()(
       types: [storageType("{date}_{name}")],
       projects: [],
       messages: [],
+      chatReads: [],
       settings: blankSettings,
       deletedIds: { vaults: [], projects: [] },
       hydrated: false,
@@ -368,6 +371,7 @@ export const useStudio = create<StudioState>()(
           vaults: [],
           projects: [],
           messages: [],
+          chatReads: [],
           types: [storageType(get().settings.folderPattern)],
           deletedIds: { vaults: [], projects: [] },
           detailId: null,
@@ -1770,6 +1774,7 @@ function applyRemoteOp(op: SyncOp) {
     return;
   }
   const bucket = op.bucket;
+  const assignedNote: { name: string; before?: string[]; after: string[] } = { name: "", after: [] };
   useStudio.setState((state) => {
     const list = state[bucket];
     if (op.kind === "del") return { [bucket]: list.filter((item) => item.id !== op.id) };
@@ -1788,8 +1793,19 @@ function applyRemoteOp(op: SyncOp) {
     }
     const index = list.findIndex((item) => item.id === op.id);
     const next = index >= 0 ? list.map((item, itemIndex) => (itemIndex === index ? value : item)) : [...list, value];
+    if (bucket === "projects" && op.kind === "put") {
+      const prev = previous as Project | undefined;
+      const nextProject = value as Project;
+      assignedNote.name = nextProject.name;
+      assignedNote.before = prev?.assigneeIds;
+      assignedNote.after = nextProject.assigneeIds;
+    }
     return { [bucket]: next };
   });
+  const userId = useStudio.getState().sessionUserId;
+  if (userId && assignedNote.name && !(assignedNote.before ?? []).includes(userId) && assignedNote.after.includes(userId)) {
+    void notifyDesktop("Вас назначили", assignedNote.name);
+  }
   applySyncedOp(op);
 }
 
@@ -1857,7 +1873,34 @@ let flushing = false;
 let lastQuietLog = 0;
 let chatFromDisk = false;
 let chatTimer: ReturnType<typeof setInterval> | null = null;
+let dueTimer: ReturnType<typeof setInterval> | null = null;
 let chatChain = Promise.resolve();
+
+function checkDue() {
+  const state = useStudio.getState();
+  const userId = state.sessionUserId;
+  if (!userId) return;
+  const now = new Date();
+  const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+  let book: Record<string, string> = {};
+  try {
+    const parsed = JSON.parse(localStorage.getItem("cm-due-noted") || "{}") as Record<string, string>;
+    if (parsed && typeof parsed === "object") book = parsed;
+  } catch {
+    book = {};
+  }
+  let changed = false;
+  for (const project of state.projects) {
+    if (project.archived || project.status === "done" || !project.assigneeIds.includes(userId)) continue;
+    if ((project.dueAt || "").slice(0, 10) !== today) continue;
+    const key = `${userId}:${project.id}:${today}`;
+    if (book[key]) continue;
+    book[key] = "1";
+    changed = true;
+    void notifyDesktop("Срок сегодня", project.name);
+  }
+  if (changed) localStorage.setItem("cm-due-noted", JSON.stringify(book));
+}
 
 function enqueueChat(job: () => Promise<void>) {
   chatChain = chatChain.then(job, job);
@@ -1907,14 +1950,21 @@ function upsertMessage(list: ChatMessage[], message: ChatMessage) {
 function stopChatWatch() {
   if (chatTimer) clearInterval(chatTimer);
   chatTimer = null;
+  if (dueTimer) clearInterval(dueTimer);
+  dueTimer = null;
   chatFromDisk = false;
 }
 
 function startChatWatch() {
-  if (chatTimer) return;
-  chatTimer = setInterval(() => {
-    void refreshChat();
-  }, 2000);
+  if (!chatTimer) {
+    chatTimer = setInterval(() => {
+      void refreshChat();
+    }, 2000);
+  }
+  if (!dueTimer) {
+    checkDue();
+    dueTimer = setInterval(checkDue, 60_000);
+  }
 }
 
 export function refreshChat() {
@@ -1963,10 +2013,16 @@ async function syncChatDisk() {
     }
   }
   const list = [...merged.values()].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
-  const same = JSON.stringify(useStudio.getState().messages) === JSON.stringify(list);
-  if (!same) {
+  const reads = next.reads ?? [];
+  const currentState = useStudio.getState();
+  const sameMessages = JSON.stringify(currentState.messages) === JSON.stringify(list);
+  const sameReads = JSON.stringify(currentState.chatReads) === JSON.stringify(reads);
+  if (!sameMessages || !sameReads) {
     applyingRemote = true;
-    useStudio.setState({ messages: list });
+    useStudio.setState({
+      ...(sameMessages ? {} : { messages: list }),
+      ...(sameReads ? {} : { chatReads: reads }),
+    });
     applyingRemote = false;
   }
   const current = useStudio.getState();

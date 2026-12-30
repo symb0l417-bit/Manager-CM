@@ -1026,6 +1026,7 @@ ipcMain.handle("chat:load", async (_event, root) => {
     return { ok: true, messages: [] };
   }
   const messages = [];
+  const reads = [];
   for (const entry of entries) {
     if (!entry.isDirectory()) continue;
     try {
@@ -1037,9 +1038,19 @@ ipcMain.handle("chat:load", async (_event, root) => {
     } catch {
       /* пустая переписка */
     }
+    try {
+      const parsed = JSON.parse(await fs.readFile(path.join(base, entry.name, "reads.json"), "utf8"));
+      if (parsed && typeof parsed === "object") {
+        for (const [userId, at] of Object.entries(parsed)) {
+          if (userId && at) reads.push({ folder: entry.name, userId, at: String(at) });
+        }
+      }
+    } catch {
+      /* нет отметок */
+    }
   }
   messages.sort((a, b) => String(a.createdAt || "").localeCompare(String(b.createdAt || "")));
-  return { ok: true, messages };
+  return { ok: true, messages, reads };
 });
 
 ipcMain.handle("chat:save", async (_event, input) => {
@@ -1098,6 +1109,34 @@ ipcMain.handle("chat:save", async (_event, input) => {
     });
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : "Не удалось записать чат" };
+  }
+});
+
+ipcMain.handle("chat:read", async (_event, input) => {
+  const root = String(input?.root || "");
+  const folder = String(input?.folder || "");
+  const userId = String(input?.userId || "");
+  const at = String(input?.at || "");
+  if (!root || !folder || !userId || !at) return { ok: false, error: "Не указан чат" };
+  try {
+    return await queueChat(path.join(root, folder), async () => {
+      const dir = safeJoin(root, folder);
+      await fs.mkdir(dir, { recursive: true });
+      const file = path.join(dir, "reads.json");
+      let data = {};
+      try {
+        const parsed = JSON.parse(await fs.readFile(file, "utf8"));
+        if (parsed && typeof parsed === "object") data = parsed;
+      } catch {
+        data = {};
+      }
+      if (String(data[userId] || "") >= at) return { ok: true };
+      data[userId] = at;
+      await writeAtomic(file, JSON.stringify(data));
+      return { ok: true };
+    });
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : "Не удалось отметить прочтение" };
   }
 });
 

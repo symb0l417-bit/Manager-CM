@@ -4,7 +4,7 @@ import { Download, Folder, Paperclip, Pencil, Send, Smile, X } from "lucide-reac
 import { formatSmart, sharedFilesPath } from "@/lib/format";
 import { can } from "@/lib/access";
 import { markChatRead, unreadFrom, useChatRead } from "@/lib/chat-read";
-import { chatAssetUrl, chatFolder, droppedPath, openChatDir, openChatFile, pickChatFiles, saveChatFile } from "@/lib/fs";
+import { chatAssetUrl, chatFolder, droppedPath, openChatDir, openChatFile, pickChatFiles, saveChatFile, saveChatRead } from "@/lib/fs";
 import { setActiveChatPeer, useSessionUser, useStudio } from "@/lib/store";
 import type { ChatAttachment, ChatMessage, Person, Tone } from "@/lib/types";
 import { cn } from "@/lib/cn";
@@ -68,6 +68,7 @@ export function ChatView() {
   const user = useSessionUser();
   const people = useStudio((state) => state.people);
   const messages = useStudio((state) => state.messages);
+  const chatReads = useStudio((state) => state.chatReads);
   const projects = useStudio((state) => state.projects);
   const chatPath = sharedFilesPath(useStudio((state) => state.settings));
   const roles = useStudio((state) => state.settings.roles);
@@ -79,7 +80,7 @@ export function ChatView() {
   const maySend = Boolean(user && can(user, roles, "chat.send"));
   const [peerId, setPeerId] = useState("");
   const [text, setText] = useState("");
-  const [files, setFiles] = useState<{ name: string; sourcePath: string; mime: string }[]>([]);
+  const [files, setFiles] = useState<{ name: string; mime: string; sourcePath?: string; bytes?: Uint8Array }[]>([]);
   const [reply, setReply] = useState<ChatMessage | null>(null);
   const [editing, setEditing] = useState<ChatMessage | null>(null);
   const [emojiFor, setEmojiFor] = useState<string | null>(null);
@@ -131,12 +132,13 @@ export function ChatView() {
   useEffect(() => {
     if (!user || !peer || !lastAt) return;
     const mark = () => {
-      if (document.hasFocus()) markChatRead(user.id, peer.id, lastAt);
+      if (!document.hasFocus()) return;
+      if (markChatRead(user.id, peer.id, lastAt) && chatPath && folder) void saveChatRead(chatPath, folder, user.id, lastAt);
     };
     mark();
     window.addEventListener("focus", mark);
     return () => window.removeEventListener("focus", mark);
-  }, [user, peer, lastAt]);
+  }, [user, peer, lastAt, chatPath, folder]);
 
   if (!user) return null;
   if (!chatPath?.trim()) {
@@ -162,6 +164,14 @@ export function ChatView() {
 
   function jump(id: string) {
     document.getElementById(`msg-${id}`)?.scrollIntoView({ block: "center", behavior: "smooth" });
+  }
+
+  const peerRead = chatReads.find((item) => item.folder === folder && item.userId === peer?.id)?.at ?? "";
+  let readMarkId = "";
+  if (peerRead) {
+    for (const item of shown) {
+      if (item.fromId === user.id && item.createdAt <= peerRead) readMarkId = item.id;
+    }
   }
 
   return (
@@ -278,6 +288,7 @@ export function ChatView() {
                           {item.editedAt ? " · изменено" : ""}
                         </p>
                       </div>
+                      {item.id === readMarkId && <p className="mt-1 px-1 text-right text-[11px] text-muted">прочитано</p>}
                       {groupReactions(item.reactions).length > 0 && (
                         <div className={cn("mt-1 flex flex-wrap gap-1", mine && "justify-end")}>
                           {groupReactions(item.reactions).map(([emoji, users]) => (
@@ -378,8 +389,9 @@ export function ChatView() {
                   name: file.name,
                   mime: file.mime,
                   sourcePath: file.sourcePath,
+                  bytes: file.bytes,
                 }));
-                if (pending.some((file) => !file.sourcePath)) {
+                if (pending.some((file) => !file.sourcePath && !file.bytes?.length)) {
                   pushToast("Не удалось прочитать файл");
                   return;
                 }
@@ -463,6 +475,24 @@ export function ChatView() {
                     value={text}
                     placeholder={editing ? "Новый текст" : "Сообщение"}
                     onChange={(event) => setText(event.target.value)}
+                    onPaste={(event) => {
+                      const images = [...event.clipboardData.items].filter((item) => item.type.startsWith("image/"));
+                      if (!images.length || editing) return;
+                      event.preventDefault();
+                      void Promise.all(
+                        images.map(async (item) => {
+                          const file = item.getAsFile();
+                          if (!file) return null;
+                          const bytes = new Uint8Array(await file.arrayBuffer());
+                          if (!bytes.length) return null;
+                          const ext = file.type.includes("jpeg") ? "jpg" : "png";
+                          return { name: `снимок.${ext}`, mime: file.type || "image/png", bytes };
+                        }),
+                      ).then((next) => {
+                        const ready = next.filter((item) => item !== null);
+                        setFiles((current) => [...current, ...ready].slice(0, 8));
+                      });
+                    }}
                   />
                 </div>
                 <button

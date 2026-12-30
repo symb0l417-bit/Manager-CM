@@ -42,13 +42,14 @@ export function seedReadCursors(userId: string, messages: ChatMessage[]) {
 }
 
 export function markChatRead(userId: string, peerId: string, iso: string) {
-  if (!userId || !peerId || !iso) return;
+  if (!userId || !peerId || !iso) return false;
   const data = book();
   const key = slot(userId, peerId);
-  if ((data[key] || "") >= iso) return;
+  if ((data[key] || "") >= iso) return false;
   data[key] = iso;
   localStorage.setItem(KEY, JSON.stringify(data));
   window.dispatchEvent(new Event("cm-chat-read"));
+  return true;
 }
 
 export function unreadFrom(userId: string, peerId: string, messages: ChatMessage[]) {

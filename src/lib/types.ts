@@ -148,6 +148,8 @@ export type ChatAttachment = {
   size: number;
 };
 
+export type ChatRead = { folder: string; userId: string; at: string };
+
 export type ChatReaction = { emoji: string; userId: string };
 
 export type ChatMessage = {

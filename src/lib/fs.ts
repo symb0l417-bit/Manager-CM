@@ -1,5 +1,5 @@
 import { getServerUrl, getToken } from "@/lib/remote";
-import type { ChatMessage } from "@/lib/types";
+import type { ChatMessage, ChatRead } from "@/lib/types";
 
 export type TreeFile = { relative: string; content: string; copyFrom?: string; downloadUrl?: string };
 
@@ -54,13 +54,14 @@ type ElectronFs = {
   assetOrigin?: () => Promise<string>;
   filePath?: (file: File) => string;
   removeDir?: (input: { root: string; folder: string }) => Promise<{ ok: boolean; error?: string }>;
-  loadChat?: (root: string) => Promise<{ ok: boolean; error?: string; messages: ChatMessage[] }>;
+  loadChat?: (root: string) => Promise<{ ok: boolean; error?: string; messages: ChatMessage[]; reads?: ChatRead[] }>;
   saveChat?: (input: {
     root: string;
     folder: string;
     message: ChatMessage;
     files?: { name?: string; mime?: string; sourcePath?: string; downloadUrl?: string; bytes?: Uint8Array }[];
   }) => Promise<{ ok: boolean; error?: string; message?: ChatMessage }>;
+  markChatRead?: (input: { root: string; folder: string; userId: string; at: string }) => Promise<{ ok: boolean; error?: string }>;
   openChatFile?: (input: { root: string; folder: string; name: string }) => Promise<{ ok: boolean; error?: string }>;
   openChatDir?: (input: { root: string; folder: string }) => Promise<{ ok: boolean; error?: string }>;
   saveChatFile?: (input: { root: string; folder: string; name: string; downloadName?: string }) => Promise<{ ok: boolean; canceled?: boolean; error?: string }>;
@@ -292,7 +293,7 @@ export async function chatAssetUrl(root: string, folder: string, name: string) {
 
 export async function loadChat(root: string) {
   const api = electron();
-  if (!api?.loadChat) return { ok: false as const, error: "Чат читается в десктопной версии", messages: [] as ChatMessage[] };
+  if (!api?.loadChat) return { ok: false as const, error: "Чат читается в десктопной версии", messages: [] as ChatMessage[], reads: [] as ChatRead[] };
   return api.loadChat(root);
 }
 
@@ -305,6 +306,12 @@ export async function saveChat(input: {
   const api = electron();
   if (!api?.saveChat) return { ok: false as const, error: "Чат пишется в десктопной версии" };
   return api.saveChat(input);
+}
+
+export async function saveChatRead(root: string, folder: string, userId: string, at: string) {
+  const api = electron();
+  if (!api?.markChatRead) return { ok: false as const, error: "Отметка доступна в десктопной версии" };
+  return api.markChatRead({ root, folder, userId, at });
 }
 
 export async function openChatFile(root: string, folder: string, name: string) {
