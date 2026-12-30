@@ -1,8 +1,9 @@
+import { useState } from "react";
 import { KIND_LABEL, roleLabel, toneBg } from "@/lib/format";
 import { can } from "@/lib/access";
 import { useSessionUser, useStudio } from "@/lib/store";
-import type { Role } from "@/lib/types";
-import { Avatar, Button } from "@/components/ui";
+import type { Role, TeamGroup } from "@/lib/types";
+import { Avatar, Button, fieldClass } from "@/components/ui";
 
 export function UsersView({ embedded = false }: { embedded?: boolean }) {
   const people = useStudio((state) => state.people);
@@ -11,11 +12,18 @@ export function UsersView({ embedded = false }: { embedded?: boolean }) {
   const toggleMember = useStudio((state) => state.toggleMember);
   const setModal = useStudio((state) => state.setModal);
   const deleteUser = useStudio((state) => state.deleteUser);
+  const groups = useStudio((state) => state.settings.groups) ?? [];
+  const updateSettings = useStudio((state) => state.updateSettings);
   const user = useSessionUser();
   const roles = useStudio((state) => state.settings.roles);
+  const [groupName, setGroupName] = useState("");
   if (!user) return null;
   const admin = can(user, roles, "user.edit");
   const list = admin ? people : people.filter((person) => person.id === user.id);
+
+  function saveGroups(next: TeamGroup[]) {
+    updateSettings({ groups: next });
+  }
 
   return (
     <div className={embedded ? "" : "pt-5"}>
@@ -25,6 +33,62 @@ export function UsersView({ embedded = false }: { embedded?: boolean }) {
         </div>
         {admin && <Button onClick={() => setModal({ kind: "user" })}>Добавить</Button>}
       </div>
+      {admin && (
+        <section className="mb-6">
+          <h3 className="text-sm font-semibold">Группы</h3>
+          <form
+            className="mt-2 flex gap-2"
+            onSubmit={(event) => {
+              event.preventDefault();
+              const name = groupName.trim().slice(0, 40);
+              if (!name) return;
+              saveGroups([...groups, { id: `g-${Date.now().toString(36)}`, name, memberIds: [] }]);
+              setGroupName("");
+            }}
+          >
+            <input className={fieldClass} value={groupName} placeholder="Название группы" onChange={(event) => setGroupName(event.target.value)} />
+            <Button type="submit" disabled={!groupName.trim()}>Создать</Button>
+          </form>
+          <div className="mt-3 grid gap-3">
+            {groups.map((group) => (
+              <article key={group.id} className="rounded-3xl border border-line bg-surface p-3">
+                <div className="flex items-center gap-2">
+                  <input
+                    className={fieldClass}
+                    value={group.name}
+                    onChange={(event) => saveGroups(groups.map((item) => (item.id === group.id ? { ...item, name: event.target.value.slice(0, 40) } : item)))}
+                  />
+                  <Button variant="danger" size="sm" onClick={() => saveGroups(groups.filter((item) => item.id !== group.id))}>Удалить</Button>
+                </div>
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  {people.map((person) => {
+                    const on = group.memberIds.includes(person.id);
+                    return (
+                      <button
+                        key={person.id}
+                        type="button"
+                        aria-pressed={on}
+                        className={on ? "rounded-full bg-ink px-3 py-1 text-xs text-bg" : "rounded-full bg-surface-2 px-3 py-1 text-xs"}
+                        onClick={() =>
+                          saveGroups(
+                            groups.map((item) =>
+                              item.id === group.id
+                                ? { ...item, memberIds: on ? item.memberIds.filter((id) => id !== person.id) : [...item.memberIds, person.id] }
+                                : item,
+                            ),
+                          )
+                        }
+                      >
+                        {person.name}
+                      </button>
+                    );
+                  })}
+                </div>
+              </article>
+            ))}
+          </div>
+        </section>
+      )}
       <div className="grid gap-4">
         {list.map((person) => (
           <article key={person.id} className="rounded-3xl border border-line bg-surface p-4 shadow-soft">

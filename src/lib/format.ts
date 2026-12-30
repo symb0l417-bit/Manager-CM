@@ -355,6 +355,18 @@ export function canSeeVault(user: Person, vault: Vault, roles?: RoleDef[]) {
   return vault.memberIds.includes(user.id);
 }
 
+export function canSeeByGroups(
+  user: Pick<Person, "id" | "role"> | null | undefined,
+  groupIds: string[] | undefined,
+  groups: { id: string; memberIds: string[] }[] | undefined,
+) {
+  if (!user) return false;
+  if (user.role === "admin") return true;
+  if (!groupIds?.length) return true;
+  const mine = new Set((groups ?? []).filter((group) => group.memberIds.includes(user.id)).map((group) => group.id));
+  return groupIds.some((id) => mine.has(id));
+}
+
 export function sharedFilesPath(settings: { filesPath?: string; chatPath?: string }) {
   return settings.chatPath?.trim() || settings.filesPath?.trim() || "";
 }

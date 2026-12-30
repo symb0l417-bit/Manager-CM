@@ -6,6 +6,7 @@ import {
   applyPattern,
   assigneeToken,
   canSeeVault,
+  canSeeByGroups,
   cleanTag,
   coverRulesOf,
   detectWorkingFile,
@@ -180,7 +181,7 @@ export type StudioState = Data & {
   setModal: (modal: Modal | null) => void;
   closeTransient: () => void;
   pushToast: (text: string) => void;
-  addBoardItem: (day: string, kind: BoardItem["kind"], scope: BoardItem["scope"], text: string) => void;
+  addBoardItem: (day: string, kind: BoardItem["kind"], scope: BoardItem["scope"], text: string, groupIds?: string[]) => void;
   toggleBoardItem: (id: string) => void;
   removeBoardItem: (id: string) => void;
   toggleTheme: () => void;
@@ -197,7 +198,7 @@ export type StudioState = Data & {
   }) => void;
   updateProject: (
     id: string,
-    patch: Partial<Pick<Project, "name" | "status" | "assigneeIds" | "tags" | "dueAt">>,
+    patch: Partial<Pick<Project, "name" | "status" | "assigneeIds" | "tags" | "dueAt" | "groupIds">>,
   ) => void;
   patchProjects: (ids: string[], patch: Partial<Pick<Project, "status" | "assigneeIds">>) => void;
   setCover: (id: string, cover: string | null, source: Project["coverSource"], quiet?: boolean) => void;
@@ -383,6 +384,7 @@ export const useStudio = create<StudioState>()(
         synced = { people: [], vaults: [], types: [], projects: [], messages: [], notes: [] };
         syncedSettings = "";
         syncedRoles = "[]";
+        syncedGroups = "[]";
         syncedCatalog = "[]";
         syncedPasswords = new Map();
         set({
@@ -447,10 +449,11 @@ export const useStudio = create<StudioState>()(
           set((state) => ({ toasts: state.toasts.filter((toast) => toast.id !== id) }));
         }, 2800);
       },
-      addBoardItem: (day, kind, scope, text) => {
+      addBoardItem: (day, kind, scope, text, groupIds) => {
         const user = actorOf(get());
         const body = text.trim().slice(0, 280);
         if (!user || !body || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return;
+        const groups = scope === "team" ? (groupIds ?? []).slice(0, 12) : [];
         const item: BoardItem = {
           id: uid(),
           day,
@@ -458,6 +461,7 @@ export const useStudio = create<StudioState>()(
           text: body,
           done: false,
           scope,
+          groupIds: groups,
           userId: user.id,
           createdAt: new Date().toISOString(),
         };
@@ -499,6 +503,10 @@ export const useStudio = create<StudioState>()(
         const person = actorOf(get());
         if (!person) return;
         if (person.role !== "admin") {
+          if (patch.groups && can(person, get().settings.roles, "user.edit")) {
+            set((state) => ({ settings: { ...state.settings, groups: patch.groups } }));
+            return;
+          }
           const look: Partial<Settings> = {};
           if (patch.theme) look.theme = patch.theme;
           if (patch.accent) look.accent = patch.accent;
@@ -653,6 +661,12 @@ export const useStudio = create<StudioState>()(
         }
         if ("dueAt" in patch && (patch.dueAt || null) !== (project.dueAt || null)) {
           texts.push(patch.dueAt ? `Срок: ${formatDay(`${patch.dueAt.slice(0, 10)}T12:00:00`)}` : "Срок снят");
+        }
+        if (patch.groupIds && [...patch.groupIds].sort().join() !== [...(project.groupIds ?? [])].sort().join()) {
+          const names = patch.groupIds
+            .map((groupId) => state.settings.groups?.find((group) => group.id === groupId)?.name)
+            .filter((name): name is string => Boolean(name));
+          texts.push(names.length ? `Группы: ${names.join(", ")}` : "Группы сняты");
         }
         if (patch.name && patch.name.trim() && patch.name.trim() !== project.name) {
           texts.push(`Название: ${patch.name.trim()}`);
@@ -1676,6 +1690,7 @@ let synced: Record<"people" | "vaults" | "types" | "projects" | "messages" | "no
 let syncedPasswords = new Map<string, string>();
 let syncedSettings = "";
 let syncedRoles = "[]";
+let syncedGroups = "[]";
 let syncedCatalog = "[]";
 
 function rememberPassword(id: string, password: string | undefined) {
@@ -1691,6 +1706,7 @@ function rememberSettings(settings: StudioState["settings"]) {
   syncedSettings = JSON.stringify(sharedSlice(settings));
   syncedCatalog = catalogOf(settings);
   syncedRoles = JSON.stringify(settings.roles ?? []);
+  syncedGroups = JSON.stringify(settings.groups ?? []);
 }
 
 function catalogOf(settings: { tagCatalog?: string[] }) {
@@ -1725,6 +1741,7 @@ function mergeSharedSettings(remote: unknown, local: StudioState["settings"]): S
     extraPrograms: Array.isArray(incoming.extraPrograms) ? incoming.extraPrograms : local.extraPrograms,
     icons: Array.isArray(incoming.icons) ? incoming.icons : local.icons,
     roles: Array.isArray(incoming.roles) ? incoming.roles : local.roles,
+    groups: Array.isArray(incoming.groups) ? incoming.groups : local.groups,
   };
 }
 
@@ -1794,14 +1811,16 @@ function collectOps(state: StudioState): SyncOp[] {
   if (user && can(user, state.settings.roles, "settings.edit") && nextSettings !== syncedSettings) {
     ops.push({ kind: "put", bucket: "settings", id: "settings", value: JSON.parse(nextSettings) as Settings });
   } else if (user) {
-    const value: { tagCatalog?: string[]; roles?: Settings["roles"] } = {};
+    const value: { tagCatalog?: string[]; roles?: Settings["roles"]; groups?: Settings["groups"] } = {};
     const added = addedTags(state.settings.tagCatalog, syncedCatalog);
     if (added.length) value.tagCatalog = added;
     if (can(user, state.settings.roles, "user.edit")) {
       const rolesJson = JSON.stringify(state.settings.roles ?? []);
       if (rolesJson !== syncedRoles) value.roles = state.settings.roles ?? [];
+      const groupsJson = JSON.stringify(state.settings.groups ?? []);
+      if (groupsJson !== syncedGroups) value.groups = state.settings.groups ?? [];
     }
-    if (value.tagCatalog || value.roles) ops.push({ kind: "put", bucket: "settings", id: "settings", value });
+    if (value.tagCatalog || value.roles || value.groups) ops.push({ kind: "put", bucket: "settings", id: "settings", value });
   }
   return ops;
 }
@@ -1934,6 +1953,7 @@ function applyServerSnapshot(remoteState: {
     : {}) as StudioState["settings"];
   syncedSettings = JSON.stringify(sharedSlice(remoteSettings));
   syncedRoles = JSON.stringify(remoteSettings.roles ?? []);
+  syncedGroups = JSON.stringify(remoteSettings.groups ?? []);
   syncedCatalog = catalogOf(remoteSettings);
   revision = remoteState.revision;
   applyingRemote = false;
@@ -2199,11 +2219,15 @@ export function useVisibleProjects() {
   const people = useStudio((state) => state.people);
   const filters = useStudio((state) => state.filters);
   const roles = useStudio((state) => state.settings.roles);
+  const groups = useStudio((state) => state.settings.groups);
   const user = useSessionUser();
   if (!user) return [];
   const allowed = new Set(vaults.filter((vault) => canSeeVault(user, vault, roles)).map((vault) => vault.id));
   const matched = projects.filter(
-    (project) => allowed.has(project.vaultId) && matchProject(project, filters, vaults, types, people),
+    (project) =>
+      allowed.has(project.vaultId) &&
+      canSeeByGroups(user, project.groupIds, groups) &&
+      matchProject(project, filters, vaults, types, people),
   );
   return sortProjects(matched, filters.sort);
 }

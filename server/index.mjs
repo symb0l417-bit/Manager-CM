@@ -673,6 +673,21 @@ function cleanRoles(list) {
   return out;
 }
 
+function cleanGroups(list) {
+  if (!Array.isArray(list)) return [];
+  const out = [];
+  for (const item of list) {
+    if (!item || typeof item !== "object") continue;
+    const id = String(item.id || "").replace(/[^\w.-]/g, "").slice(0, 40);
+    if (!id) continue;
+    const name = String(item.name || "Группа").trim().slice(0, 40) || "Группа";
+    const memberIds = [...new Set((Array.isArray(item.memberIds) ? item.memberIds : []).map((memberId) => String(memberId || "")).filter(Boolean))].slice(0, 80);
+    out.push({ id, name, memberIds });
+    if (out.length >= 40) break;
+  }
+  return out;
+}
+
 function applyOp(op, user) {
   if (op?.bucket === "settings") {
     if (!op.value || typeof op.value !== "object") return null;
@@ -692,6 +707,10 @@ function applyOp(op, user) {
       }
       if (allows(user, "user.edit") && Array.isArray(op.value.roles)) {
         next.roles = cleanRoles(op.value.roles);
+        changed = true;
+      }
+      if (allows(user, "user.edit") && Array.isArray(op.value.groups)) {
+        next.groups = cleanGroups(op.value.groups);
         changed = true;
       }
       if (!changed) return null;
@@ -718,6 +737,7 @@ function applyOp(op, user) {
     if (Array.isArray(op.value.icons)) next.icons = op.value.icons;
     if (op.value.fileIcons && typeof op.value.fileIcons === "object") next.fileIcons = op.value.fileIcons;
     if (Array.isArray(op.value.roles)) next.roles = cleanRoles(op.value.roles);
+    if (Array.isArray(op.value.groups)) next.groups = cleanGroups(op.value.groups);
     db.settings = next;
     return { kind: "put", bucket: "settings", id: "settings", value: sharedSettings(db.settings) };
   }
@@ -783,6 +803,8 @@ function applyOp(op, user) {
     const text = String(value.text || "").trim().slice(0, 280);
     const day = String(value.day || "").slice(0, 10);
     if (!text || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return null;
+    const allowed = new Set((Array.isArray(db.settings?.groups) ? db.settings.groups : []).map((group) => group && group.id).filter(Boolean));
+    const groupIds = [...new Set((Array.isArray(value.groupIds) ? value.groupIds : []).map((item) => String(item || "")).filter((item) => allowed.has(item)))].slice(0, 12);
     value = {
       id,
       day,
@@ -790,6 +812,7 @@ function applyOp(op, user) {
       text,
       done: Boolean(value.done),
       scope: "team",
+      groupIds,
       userId: prev?.userId || user.id,
       createdAt: String(prev?.createdAt || value.createdAt || new Date().toISOString()),
     };

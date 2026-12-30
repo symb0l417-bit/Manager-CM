@@ -79,6 +79,7 @@ export type Project = {
   createdAt: string;
   updatedAt: string;
   assigneeIds: string[];
+  groupIds?: string[];
   cover: string | null;
   coverSource: CoverSource | null;
   archived: boolean;
@@ -118,6 +119,12 @@ export type CoverRule = {
 
 export type IconAsset = { id: string; name: string; svg: string };
 
+export type TeamGroup = {
+  id: string;
+  name: string;
+  memberIds: string[];
+};
+
 export type Settings = {
   theme: "light" | "dark";
   accent: string;
@@ -138,6 +145,7 @@ export type Settings = {
   coverRules?: CoverRule[];
   tagCatalog?: string[];
   roles?: RoleDef[];
+  groups?: TeamGroup[];
 };
 
 export type BoardItem = {
@@ -147,6 +155,7 @@ export type BoardItem = {
   text: string;
   done?: boolean;
   scope: "local" | "team";
+  groupIds?: string[];
   userId: string;
   createdAt: string;
 };

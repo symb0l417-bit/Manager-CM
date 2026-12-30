@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Archive, ArchiveRestore, CopyPlus, ExternalLink, FileSymlink, FolderInput, FolderOpen, Play, Send, Trash2, X } from "lucide-react";
-import { dueState, filePath, formatDay, formatDue, formatSmart, freshOpen, programForFile, sharedFilesPath, statusLabel, typeLabel } from "@/lib/format";
+import { dueState, filePath, formatDay, formatDue, formatSmart, freshOpen, programForFile, sharedFilesPath, statusLabel, typeLabel, canSeeByGroups } from "@/lib/format";
 import { can, type AccessKey } from "@/lib/access";
 import { listDir, openDefault, openFolder, openInApp, readImageFile, type DirEntry } from "@/lib/fs";
 import { fileGlyph } from "@/lib/library";
@@ -52,6 +52,7 @@ function DrawerBody({ projectId }: { projectId: string }) {
   const [contactOpen, setContactOpen] = useState(false);
   const [shareText, setShareText] = useState("");
   if (!project || !user) return null;
+  if (!canSeeByGroups(user, project.groupIds, settings.groups)) return null;
   const type = types.find((item) => item.id === project.typeId);
   const vault = vaults.find((item) => item.id === project.vaultId);
   if (!type || !vault) return null;
@@ -254,6 +255,34 @@ function DrawerBody({ projectId }: { projectId: string }) {
               })}
             </div>
           </div>
+
+          {(settings.groups ?? []).length > 0 && (
+            <div className="mt-4">
+              <p className="text-sm font-medium">Группы</p>
+              <div className="mt-2 flex flex-wrap gap-2">
+                {(settings.groups ?? []).map((group) => {
+                  const ids = project.groupIds ?? [];
+                  const on = ids.includes(group.id);
+                  return (
+                    <button
+                      key={group.id}
+                      type="button"
+                      aria-pressed={on}
+                      disabled={!allow("project.edit")}
+                      onClick={() =>
+                        updateProject(project.id, {
+                          groupIds: on ? ids.filter((id) => id !== group.id) : [...ids, group.id],
+                        })
+                      }
+                      className={on ? "rounded-full bg-ink px-3 py-1.5 text-sm text-bg" : "rounded-full bg-surface-2 px-3 py-1.5 text-sm"}
+                    >
+                      {group.name}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
           {(project.history ?? []).length > 0 && (
             <section className="mt-6">

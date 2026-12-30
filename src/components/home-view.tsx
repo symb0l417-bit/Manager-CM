@@ -1,7 +1,7 @@
 import { useState } from "react";
-import { ChevronLeft, ChevronRight, LayoutGrid, List } from "lucide-react";
+import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, LayoutGrid, List } from "lucide-react";
 import { cn } from "@/lib/cn";
-import { canSeeVault, hello, KIND_LABEL, projectsCount, todayLabel, toneFill } from "@/lib/format";
+import { canSeeByGroups, canSeeVault, hello, KIND_LABEL, projectsCount, todayLabel, toneFill } from "@/lib/format";
 import { can } from "@/lib/access";
 import { useSessionUser, useStudio, useVisibleProjects } from "@/lib/store";
 import type { BoardItem, Project } from "@/lib/types";
@@ -17,13 +17,14 @@ export function HomeView() {
   const clearFilters = useStudio((state) => state.clearFilters);
   const setModal = useStudio((state) => state.setModal);
   const roles = useStudio((state) => state.settings.roles);
+  const groups = useStudio((state) => state.settings.groups);
   const visible = useVisibleProjects();
   const [layout, setLayout] = useState<"list" | "grid">("list");
   if (!user) return null;
 
   const mine = vaults.filter((vault) => canSeeVault(user, vault, roles));
   const active = projects.filter(
-    (project) => !project.archived && mine.some((vault) => vault.id === project.vaultId),
+    (project) => !project.archived && mine.some((vault) => vault.id === project.vaultId) && canSeeByGroups(user, project.groupIds, groups),
   );
 
   return (
@@ -40,8 +41,8 @@ export function HomeView() {
         </div>
       </div>
 
-      <TodayFeed projects={active} />
       <DueCalendar projects={active} />
+      <TodayFeed projects={active} />
 
       <section className="mt-8">
         <div className="mb-3 flex items-center justify-between">
@@ -150,6 +151,7 @@ function dayKey(date: Date) {
 function TodayFeed({ projects }: { projects: Project[] }) {
   const people = useStudio((state) => state.people);
   const setDetail = useStudio((state) => state.setDetail);
+  const [page, setPage] = useState(0);
   const today = dayKey(new Date());
   const items = projects
     .flatMap((project) => {
@@ -176,26 +178,49 @@ function TodayFeed({ projects }: { projects: Project[] }) {
       }
       return events;
     })
-    .sort((a, b) => b.at.localeCompare(a.at))
-    .slice(0, 20);
+    .sort((a, b) => b.at.localeCompare(a.at));
+  const pages = Math.max(1, Math.ceil(items.length / 10));
+  const safePage = Math.min(page, pages - 1);
+  const shown = items.slice(safePage * 10, safePage * 10 + 10);
   if (!items.length) return null;
   return (
     <section className="mt-8">
       <h2 className="text-lg font-semibold">Сегодня</h2>
-      <ul className="mt-3 grid gap-1">
-        {items.map((item) => (
-          <li key={item.id}>
-            <button type="button" className="flex w-full items-baseline gap-3 rounded-2xl px-2 py-1.5 text-left hover:bg-surface" onClick={() => setDetail(item.projectId)}>
-              <span className="w-12 shrink-0 text-xs text-muted">{new Date(item.at).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" })}</span>
-              <span className="min-w-0 flex-1 truncate text-sm">
-                <span className="text-muted">{item.userName} </span>
-                {item.text}
-                <span className="text-muted"> · {item.projectName}</span>
-              </span>
+      <div className="mt-3 flex items-stretch gap-2">
+        <ul className="grid min-w-0 flex-1 gap-1">
+          {shown.map((item) => (
+            <li key={item.id}>
+              <button type="button" className="flex w-full items-baseline gap-3 rounded-2xl px-2 py-1.5 text-left hover:bg-surface" onClick={() => setDetail(item.projectId)}>
+                <span className="w-12 shrink-0 text-xs text-muted">{new Date(item.at).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" })}</span>
+                <span className="min-w-0 flex-1 truncate text-sm">
+                  <span className="text-muted">{item.userName} </span>
+                  {item.text}
+                  <span className="text-muted"> · {item.projectName}</span>
+                </span>
+              </button>
+            </li>
+          ))}
+        </ul>
+        {pages > 1 && (
+          <div className="flex w-8 shrink-0 flex-col items-center justify-center gap-1.5">
+            <button type="button" aria-label="Выше" disabled={safePage === 0} className="ui-press grid size-7 place-items-center rounded-full bg-surface disabled:opacity-30" onClick={() => setPage(safePage - 1)}>
+              <ChevronUp className="size-4" />
             </button>
-          </li>
-        ))}
-      </ul>
+            {Array.from({ length: pages }, (_, index) => (
+              <button
+                key={index}
+                type="button"
+                aria-label={`Страница ${index + 1}`}
+                className={cn("size-1.5 rounded-full", index === safePage ? "bg-ink" : "bg-line")}
+                onClick={() => setPage(index)}
+              />
+            ))}
+            <button type="button" aria-label="Ниже" disabled={safePage >= pages - 1} className="ui-press grid size-7 place-items-center rounded-full bg-surface disabled:opacity-30" onClick={() => setPage(safePage + 1)}>
+              <ChevronDown className="size-4" />
+            </button>
+          </div>
+        )}
+      </div>
     </section>
   );
 }
@@ -205,6 +230,7 @@ function DueCalendar({ projects }: { projects: Project[] }) {
   const local = useStudio((state) => state.boardLocal);
   const team = useStudio((state) => state.notes);
   const people = useStudio((state) => state.people);
+  const groups = useStudio((state) => state.settings.groups) ?? [];
   const sessionId = useStudio((state) => state.sessionUserId);
   const me = useSessionUser();
   const addBoardItem = useStudio((state) => state.addBoardItem);
@@ -215,6 +241,7 @@ function DueCalendar({ projects }: { projects: Project[] }) {
   const [text, setText] = useState("");
   const [kind, setKind] = useState<BoardItem["kind"]>("task");
   const [scope, setScope] = useState<BoardItem["scope"]>("local");
+  const [pickedGroups, setPickedGroups] = useState<string[]>([]);
   const year = cursor.getFullYear();
   const month = cursor.getMonth();
   const today = dayKey(new Date());
@@ -224,29 +251,30 @@ function DueCalendar({ projects }: { projects: Project[] }) {
   const cells: Array<number | null> = [...Array(pad).fill(null), ...Array.from({ length: count }, (_, index) => index + 1)];
   while (cells.length % 7) cells.push(null);
   const title = cursor.toLocaleDateString("ru-RU", { month: "long", year: "numeric" });
-  const items = [...local, ...team].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  const visibleTeam = team.filter((item) => canSeeByGroups(me, item.groupIds, groups));
+  const items = [...local, ...visibleTeam].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   const picked = items.filter((item) => item.day === selected);
+  const assignable = me?.role === "admin" ? groups : groups.filter((group) => group.memberIds.includes(me?.id || ""));
   return (
-    <section className="mt-8">
-      <div className="mb-3 flex items-center justify-between gap-3">
-        <h2 className="text-lg font-semibold capitalize">{title}</h2>
-        <div className="flex gap-1">
-          <button type="button" aria-label="Предыдущий месяц" className="ui-press grid size-9 place-items-center rounded-full bg-surface" onClick={() => setCursor(new Date(year, month - 1, 1))}>
-            <ChevronLeft className="size-4" />
-          </button>
-          <button type="button" aria-label="Следующий месяц" className="ui-press grid size-9 place-items-center rounded-full bg-surface" onClick={() => setCursor(new Date(year, month + 1, 1))}>
-            <ChevronRight className="size-4" />
-          </button>
-        </div>
+    <section className="mt-8 overflow-hidden rounded-[28px] border border-line bg-surface">
+      <div className="flex items-center justify-between gap-3 border-b border-line px-4 py-3">
+        <button type="button" aria-label="Предыдущий месяц" className="ui-press grid size-9 place-items-center rounded-full hover:bg-surface-2" onClick={() => setCursor(new Date(year, month - 1, 1))}>
+          <ChevronLeft className="size-4" />
+        </button>
+        <h2 className="text-base font-semibold capitalize">{title}</h2>
+        <button type="button" aria-label="Следующий месяц" className="ui-press grid size-9 place-items-center rounded-full hover:bg-surface-2" onClick={() => setCursor(new Date(year, month + 1, 1))}>
+          <ChevronRight className="size-4" />
+        </button>
       </div>
-      <div className="grid grid-cols-7 gap-1 text-center text-xs text-muted">
+      <div className="grid grid-cols-7 border-b border-line text-center text-[11px] font-medium tracking-wide text-muted">
         {["пн", "вт", "ср", "чт", "пт", "сб", "вс"].map((day) => (
-          <div key={day} className="py-1">{day}</div>
+          <div key={day} className="py-2">{day}</div>
         ))}
       </div>
-      <div className="grid grid-cols-7 gap-1">
+      <div className="grid grid-cols-7">
         {cells.map((day, index) => {
-          if (!day) return <div key={`empty-${index}`} />;
+          const edge = index % 7 === 6;
+          if (!day) return <div key={`empty-${index}`} className={cn("min-h-28 border-b border-line/70 bg-bg/40", !edge && "border-r")} />;
           const key = `${year}-${String(month + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
           const due = projects.filter((project) => (project.dueAt || "").slice(0, 10) === key);
           const marks = items.filter((item) => item.day === key);
@@ -255,17 +283,31 @@ function DueCalendar({ projects }: { projects: Project[] }) {
             ...marks.map((item) => ({ id: item.id, label: item.text, late: false, kind: item.kind })),
           ];
           return (
-            <div key={key} className={cn("cal-day min-h-24 rounded-2xl bg-surface p-1.5 text-left", key === today && "ring-1 ring-sky", selected === key && "ring-2 ring-ink")}>
-              <button type="button" className="text-xs font-semibold" onClick={() => setSelected(key)}>
+            <div
+              key={key}
+              className={cn(
+                "cal-day min-h-28 border-b border-line/70 p-1.5 text-left",
+                !edge && "border-r",
+                selected === key && "bg-sky-soft/70",
+              )}
+            >
+              <button
+                type="button"
+                className={cn(
+                  "grid size-6 place-items-center rounded-full text-xs font-semibold",
+                  key === today && "bg-sky text-bg",
+                )}
+                onClick={() => setSelected(key)}
+              >
                 {day}
               </button>
-              {shown.slice(0, 2).map((entry) =>
+              {shown.slice(0, 3).map((entry) =>
                 entry.kind === "project" ? (
                   <button
                     key={entry.id}
                     type="button"
                     title={entry.label}
-                    className={cn("mt-1 block w-full truncate rounded-lg px-1 text-left text-[11px]", entry.late ? "bg-peach-soft text-danger" : "bg-surface-2")}
+                    className={cn("mt-1 block w-full truncate rounded-md px-1 text-left text-[11px]", entry.late ? "bg-peach-soft text-danger" : "bg-bg")}
                     onClick={() => setDetail(entry.id)}
                   >
                     {entry.label}
@@ -275,24 +317,25 @@ function DueCalendar({ projects }: { projects: Project[] }) {
                     key={entry.id}
                     type="button"
                     title={entry.label}
-                    className={cn("mt-1 block w-full truncate rounded-lg px-1 text-left text-[11px]", entry.kind === "note" ? "bg-lilac-soft" : "bg-sky-soft")}
+                    className="mt-1 flex w-full items-center gap-1 truncate text-left text-[11px]"
                     onClick={() => setSelected(key)}
                   >
-                    {entry.label}
+                    <span className={cn("size-1.5 shrink-0 rounded-full", entry.kind === "note" ? "bg-lilac" : "bg-sky")} />
+                    <span className="truncate">{entry.label}</span>
                   </button>
                 ),
               )}
-              {shown.length > 2 && <div className="mt-1 px-1 text-[11px] text-muted">+{shown.length - 2}</div>}
+              {shown.length > 3 && <div className="mt-1 px-1 text-[11px] text-muted">+{shown.length - 3}</div>}
             </div>
           );
         })}
       </div>
       {selected && (
         <form
-          className="anim-rise mt-3 rounded-3xl bg-surface p-3"
+          className="anim-rise border-t border-line bg-bg/50 p-4"
           onSubmit={(event) => {
             event.preventDefault();
-            addBoardItem(selected, kind, scope, text);
+            addBoardItem(selected, kind, scope, text, scope === "team" ? pickedGroups : []);
             setText("");
           }}
         >
@@ -309,10 +352,29 @@ function DueCalendar({ projects }: { projects: Project[] }) {
             </select>
             <Button type="submit" disabled={!text.trim()}>Добавить</Button>
           </div>
+          {scope === "team" && assignable.length > 0 && (
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              {assignable.map((group) => {
+                const on = pickedGroups.includes(group.id);
+                return (
+                  <button
+                    key={group.id}
+                    type="button"
+                    aria-pressed={on}
+                    className={on ? "rounded-full bg-ink px-3 py-1 text-xs text-bg" : "rounded-full bg-surface px-3 py-1 text-xs"}
+                    onClick={() => setPickedGroups((current) => (on ? current.filter((id) => id !== group.id) : [...current, group.id]))}
+                  >
+                    {group.name}
+                  </button>
+                );
+              })}
+            </div>
+          )}
           <ul className="mt-3 grid gap-1">
             {picked.map((item) => {
               const mine = item.userId === sessionId;
               const author = people.find((person) => person.id === item.userId)?.name ?? "";
+              const names = (item.groupIds ?? []).map((id) => groups.find((group) => group.id === id)?.name).filter(Boolean);
               return (
                 <li key={item.id} className="flex items-center gap-2 rounded-2xl px-1 py-1 text-sm">
                   {item.kind === "task" ? (
@@ -323,7 +385,10 @@ function DueCalendar({ projects }: { projects: Project[] }) {
                     <span className="size-2 rounded-full bg-lilac" />
                   )}
                   <span className={cn("min-w-0 flex-1 truncate", item.done && "text-muted line-through")}>{item.text}</span>
-                  <span className="shrink-0 text-xs text-muted">{item.scope === "team" ? author || "Команда" : "Здесь"}</span>
+                  <span className="shrink-0 text-xs text-muted">
+                    {item.scope === "team" ? author || "Команда" : "Здесь"}
+                    {names.length ? ` · ${names.join(", ")}` : ""}
+                  </span>
                   {(item.scope === "local" || mine || me?.role === "admin") && (
                     <button type="button" className="text-xs text-danger" onClick={() => removeBoardItem(item.id)}>Удалить</button>
                   )}
