@@ -21,7 +21,7 @@ type ElectronFs = {
   }) => Promise<{ ok: boolean; files?: string[]; error?: string }>;
   moveFolder?: (input: { root: string; folder: string; archive: string }) => Promise<{ ok: boolean; error?: string }>;
   listDir?: (input: { root: string; folder: string }) => Promise<{ ok: boolean; error?: string; entries?: DirEntry[] }>;
-  scanProjects?: (root: string) => Promise<{
+  scanProjects?: (input: string | { root: string; mode?: "flat" | "nested" }) => Promise<{
     ok: boolean;
     error?: string;
     folders?: Array<{
@@ -32,6 +32,8 @@ type ElectronFs = {
       updatedAt: string;
     }>;
   }>;
+  onScanProgress?: (callback: (seen: number) => void) => () => void;
+  takeFolders?: (input: { root: string; paths: string[] }) => Promise<{ ok: boolean; names?: string[]; error?: string }>;
   readImage?: (file: string) => Promise<{ ok: boolean; dataUrl?: string; error?: string }>;
   coverSources?: (input: { root: string; folder: string; workingFile?: string }) => Promise<CoverSources>;
   coverGrab?: (input: { root: string; folder: string; relative: string; kind: "video" | "psd" | "shell" }) => Promise<{
@@ -365,10 +367,20 @@ export type DirEntry = {
   children?: DirEntry[];
 };
 
-export async function scanProjects(root: string) {
+export function onScanProgress(callback: (seen: number) => void) {
+  return electron()?.onScanProgress?.(callback) ?? (() => undefined);
+}
+
+export async function takeFolders(root: string, paths: string[]) {
+  const api = electron();
+  if (!api?.takeFolders) return { ok: false as const, error: "Перенос папок работает в десктопной версии", names: [] as string[] };
+  return api.takeFolders({ root, paths });
+}
+
+export async function scanProjects(root: string, mode: "flat" | "nested" = "flat") {
   const api = electron();
   if (!api?.scanProjects) return { ok: false as const, error: "Импорт работает в десктопной версии" };
-  return api.scanProjects(root);
+  return api.scanProjects({ root, mode });
 }
 
 export async function listDir(root: string, folder: string) {

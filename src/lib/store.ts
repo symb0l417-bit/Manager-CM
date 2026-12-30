@@ -49,7 +49,7 @@ import {
   type ViewId,
 } from "@/lib/types";
 
-type Toast = { id: string; text: string };
+type Toast = { id: string; text: string; undo?: boolean };
 
 function storageType(folderPattern: string) {
   return {
@@ -164,6 +164,7 @@ export type StudioState = Data & {
   filesProjectId: string | null;
   modal: Modal | null;
   toasts: Toast[];
+  importUndo: string[];
   transfer: { label: string; percent: number } | null;
   serverDown: boolean;
   serverError: string;
@@ -182,7 +183,8 @@ export type StudioState = Data & {
   openInFiles: (projectId: string) => void;
   setModal: (modal: Modal | null) => void;
   closeTransient: () => void;
-  pushToast: (text: string) => void;
+  pushToast: (text: string, undo?: boolean) => void;
+  undoImport: () => void;
   addBoardItem: (
     day: string,
     kind: BoardItem["kind"],
@@ -242,7 +244,19 @@ export type StudioState = Data & {
   saveVault: (input: VaultInput) => void;
   importProjects: (
     vaultId: string,
-    folders: { name: string; files: string[]; images?: string[]; versions: { label: string; files: string[] }[]; updatedAt: string }[],
+    folders: {
+      name: string;
+      files: string[];
+      images?: string[];
+      versions: { label: string; files: string[] }[];
+      updatedAt: string;
+      title?: string;
+      typeId?: string;
+      status?: Project["status"];
+      groupIds?: string[];
+      assigneeIds?: string[];
+      workingFile?: string | null;
+    }[],
   ) => void;
   deleteVault: (id: string) => void;
   deletedIds: { vaults: string[]; projects: string[] };
@@ -326,6 +340,7 @@ export const useStudio = create<StudioState>()(
       filesProjectId: null,
       modal: null,
       toasts: [],
+      importUndo: [],
       transfer: null,
       serverDown: false,
       serverError: "",
@@ -460,12 +475,31 @@ export const useStudio = create<StudioState>()(
         }
         if (state.selecting) set({ selecting: false, selectedIds: [] });
       },
-      pushToast: (text) => {
+      pushToast: (text, undo) => {
         const id = uid();
-        set((state) => ({ toasts: [...state.toasts.slice(-2), { id, text }] }));
+        set((state) => ({ toasts: [...state.toasts.slice(-2), { id, text, undo }] }));
+        const stamp = undo ? get().importUndo.join() : "";
         setTimeout(() => {
-          set((state) => ({ toasts: state.toasts.filter((toast) => toast.id !== id) }));
-        }, 2800);
+          set((state) => ({
+            toasts: state.toasts.filter((toast) => toast.id !== id),
+            importUndo: undo && state.importUndo.join() === stamp ? [] : state.importUndo,
+          }));
+        }, undo ? 8000 : 2800);
+      },
+      undoImport: () => {
+        const ids = get().importUndo;
+        if (!ids.length) return;
+        set((state) => ({
+          projects: state.projects.filter((item) => !ids.includes(item.id)),
+          deletedIds: {
+            vaults: state.deletedIds?.vaults ?? [],
+            projects: [...new Set([...(state.deletedIds?.projects ?? []), ...ids])],
+          },
+          importUndo: [],
+          toasts: state.toasts.filter((toast) => !toast.undo),
+          detailId: state.detailId && ids.includes(state.detailId) ? null : state.detailId,
+        }));
+        get().pushToast("Импорт отменён");
       },
       addBoardItem: (day, kind, scope, text, groupIds, rule) => {
         const user = actorOf(get());
@@ -1347,22 +1381,27 @@ export const useStudio = create<StudioState>()(
         };
         const created: Project[] = [];
         let skipped = 0;
+        const knownGroups = new Set((state.settings.groups ?? []).map((group) => group.id));
+        const knownPeople = new Set(state.people.map((person) => person.id));
         for (const folder of folders) {
           if (existing.has(folder.name)) {
             skipped += 1;
             continue;
           }
           const extensions = workExtensions(state.settings);
-          const main = detectWorkingFile(folder.files, extensions);
+          const main = folder.workingFile === undefined ? detectWorkingFile(folder.files, extensions) : folder.workingFile || null;
           const matched = (Object.keys(APP_META) as (keyof typeof APP_META)[]).find((id) =>
             (main ?? "").toLowerCase().endsWith(APP_META[id].ext),
           );
-          if (!matched && !types.some((item) => item.id === STORAGE_TYPE_ID)) {
+          if (!matched && !folder.typeId && !types.some((item) => item.id === STORAGE_TYPE_ID)) {
             types.push(storageType(state.settings.folderPattern));
           }
-          const type = matched
-            ? ensureType(matched)
-            : types.find((item) => item.id === STORAGE_TYPE_ID) ?? storageType(state.settings.folderPattern);
+          const chosen = folder.typeId ? types.find((item) => item.id === folder.typeId) : undefined;
+          const type = chosen
+            ? chosen
+            : matched
+              ? ensureType(matched)
+              : types.find((item) => item.id === STORAGE_TYPE_ID) ?? storageType(state.settings.folderPattern);
           const versions = [...folder.versions].reverse().map((version) => ({
             id: uid(),
             label: version.label,
@@ -1370,16 +1409,18 @@ export const useStudio = create<StudioState>()(
             note: "Импортировано",
             files: version.files,
           }));
+          const status = folder.status === "draft" || folder.status === "review" || folder.status === "done" || folder.status === "progress" ? folder.status : "progress";
           created.push({
             id: uid(),
-            name: folder.name.replace(/_/g, " "),
+            name: (folder.title || folder.name.replace(/_/g, " ")).trim() || folder.name,
             typeId: type.id,
             vaultId,
             folderName: folder.name,
-            status: "progress",
+            status,
             createdAt: folder.updatedAt,
             updatedAt: folder.updatedAt,
-            assigneeIds: [user.id],
+            assigneeIds: (folder.assigneeIds ?? []).filter((id) => knownPeople.has(id)).slice(0, 12),
+            groupIds: (folder.groupIds ?? []).filter((id) => knownGroups.has(id)).slice(0, 12),
             cover: null,
             coverSource: null,
             archived: vault.kind === "archive",
@@ -1392,25 +1433,29 @@ export const useStudio = create<StudioState>()(
           get().pushToast(skipped ? "Эти папки уже импортированы" : "Новых папок не найдено");
           return;
         }
+        const ids = created.map((item) => item.id);
+        const bare = created.filter((item) => !item.workingFile).length;
         set((current) => ({
           types,
           projects: [...created, ...current.projects],
+          importUndo: ids,
           modal: null,
           view: "home",
           filters: { ...current.filters, vaultId, status: "all" },
         }));
-        get().pushToast(`Импортировано: ${created.length}`);
+        get().pushToast(bare ? `Импортировано ${created.length}, без файла ${bare}` : `Импортировано ${created.length}`, true);
         void (async () => {
           for (const project of created) {
             const home = get().vaults.find((item) => item.id === project.vaultId);
             if (!home) continue;
+            if (!get().projects.some((item) => item.id === project.id)) continue;
             const rules = coverRulesOf(get().settings.coverRules);
             const appId = get().types.find((item) => item.id === project.typeId)?.appId ?? "";
             const shot = await Promise.race([
               autoProjectCover(home.path, project.folderName, project.workingFile || "", appId, rules),
               new Promise<{ ok: false; error: string }>((resolve) => setTimeout(() => resolve({ ok: false, error: "timeout" }), 20000)),
             ]);
-            if (shot.ok && shot.dataUrl) {
+            if (shot.ok && shot.dataUrl && get().projects.some((item) => item.id === project.id)) {
               get().setCover(project.id, shot.dataUrl, "auto", true);
               continue;
             }
@@ -1418,7 +1463,7 @@ export const useStudio = create<StudioState>()(
             const image = source?.images?.[0];
             if (!image) continue;
             const read = await readImageFile(filePath(home, project, image));
-            if (read.ok && read.dataUrl) get().setCover(project.id, read.dataUrl, "auto", true);
+            if (read.ok && read.dataUrl && get().projects.some((item) => item.id === project.id)) get().setCover(project.id, read.dataUrl, "auto", true);
           }
         })();
       },

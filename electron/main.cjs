@@ -185,10 +185,17 @@ async function repairIfFakePsd(file) {
   await fs.writeFile(file, blankPsd());
 }
 
-ipcMain.handle("fs:scan-projects", async (_event, root) => {
-  const dir = path.normalize(String(root || "").trim());
-  const workExt = [".psd", ".psb", ".aep", ".aepx", ".prproj", ".blend", ".ai"];
-  const isWork = (name) => workExt.some((ext) => name.toLowerCase().endsWith(ext));
+ipcMain.handle("fs:scan-projects", async (event, input) => {
+  const root = typeof input === "string" ? input : String(input?.root || "");
+  const mode = input && input.mode === "nested" ? "nested" : "flat";
+  const dir = path.normalize(root.trim());
+  const progress = (seen) => {
+    try {
+      event.sender.send("fs:scan-progress", seen);
+    } catch {
+      /* окно закрыто */
+    }
+  };
   async function readLevel(folder) {
     const names = await fs.readdir(folder);
     const files = [];
@@ -220,36 +227,45 @@ ipcMain.handle("fs:scan-projects", async (_event, root) => {
   }
   const imageExt = [".png", ".jpg", ".jpeg", ".webp", ".gif"];
   const imagesOf = (names) => names.filter((name) => imageExt.some((ext) => name.toLowerCase().endsWith(ext)));
+  async function describe(entry, name) {
+    const inner = await readLevel(entry.full);
+    const { versions } = await versionsOf(inner.dirs);
+    return {
+      name,
+      files: inner.files,
+      images: imagesOf(inner.files),
+      versions,
+      updatedAt: entry.stat.mtime.toISOString(),
+    };
+  }
   try {
     const top = await readLevel(dir);
     const folders = [];
     for (const entry of top.dirs) {
-      const inner = await readLevel(entry.full);
-      const { versions, rest } = await versionsOf(inner.dirs);
-      const hasWork = inner.files.some(isWork);
-      if (!hasWork && versions.length === 0 && rest.length) {
-        for (const sub of rest) {
-          const deep = await readLevel(sub.full);
-          const deepSplit = await versionsOf(deep.dirs);
-          folders.push({
-            name: path.join(entry.name, sub.name),
-            files: deep.files,
-            images: imagesOf(deep.files),
-            versions: deepSplit.versions,
-            updatedAt: sub.stat.mtime.toISOString(),
-          });
+      if (mode === "nested") {
+        const inner = await readLevel(entry.full);
+        const { versions, rest } = await versionsOf(inner.dirs);
+        if (rest.length) {
+          for (const sub of rest) {
+            folders.push(await describe(sub, path.join(entry.name, sub.name)));
+            progress(folders.length);
+          }
+          continue;
         }
+        folders.push({
+          name: entry.name,
+          files: inner.files,
+          images: imagesOf(inner.files),
+          versions,
+          updatedAt: entry.stat.mtime.toISOString(),
+        });
+        progress(folders.length);
         continue;
       }
-      folders.push({
-        name: entry.name,
-        files: inner.files,
-        images: imagesOf(inner.files),
-        versions,
-        updatedAt: entry.stat.mtime.toISOString(),
-      });
+      folders.push(await describe(entry, entry.name));
+      progress(folders.length);
     }
-    folders.sort((a, b) => a.name.localeCompare(b.name));
+    folders.sort((a, b) => a.name.localeCompare(b.name, "ru"));
     return { ok: true, folders };
   } catch (error) {
     const code = error && error.code;
@@ -257,6 +273,54 @@ ipcMain.handle("fs:scan-projects", async (_event, root) => {
     if (code === "EACCES" || code === "EPERM") return { ok: false, error: "Нет прав на папку: " + dir };
     return { ok: false, error: error instanceof Error ? error.message : "Не удалось прочитать папку" };
   }
+});
+
+ipcMain.handle("fs:take-folders", async (_event, input) => {
+  const root = path.resolve(String(input?.root || ""));
+  const sources = Array.isArray(input?.paths) ? input.paths : [];
+  if (!root) return { ok: false, error: "Не указано хранилище" };
+  const names = [];
+  try {
+    await fs.mkdir(root, { recursive: true });
+    for (const raw of sources) {
+      const source = path.resolve(String(raw || ""));
+      if (!source || source === root) continue;
+      let stat;
+      try {
+        stat = await fs.stat(source);
+      } catch {
+        continue;
+      }
+      if (!stat.isDirectory()) continue;
+      if (root.startsWith(source + path.sep)) continue;
+      const rel = path.relative(root, source);
+      const inside = Boolean(rel) && !rel.startsWith("..") && !path.isAbsolute(rel);
+      if (inside) {
+        names.push(rel);
+        continue;
+      }
+      const leaf = path.basename(source);
+      let base = leaf;
+      let dest = path.join(root, base);
+      let index = 2;
+      while (true) {
+        try {
+          await fs.access(dest);
+          base = `${leaf}-${index}`;
+          dest = path.join(root, base);
+          index += 1;
+        } catch {
+          break;
+        }
+      }
+      await fs.cp(source, dest, { recursive: true });
+      names.push(base);
+    }
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : "Не удалось скопировать папки" };
+  }
+  if (!names.length) return { ok: false, error: "Нужны папки" };
+  return { ok: true, names };
 });
 
 ipcMain.handle("fs:list-dir", async (_event, input) => {

@@ -309,12 +309,18 @@ export function Desk() {
 
 function Toasts() {
   const toasts = useStudio((state) => state.toasts);
+  const undoImport = useStudio((state) => state.undoImport);
   if (!toasts.length) return null;
   return (
     <div className="z-toast pointer-events-none fixed top-4 right-4 grid w-[min(22rem,calc(100vw-2rem))] gap-2">
       {toasts.map((toast) => (
-        <div key={toast.id} className="anim-toast rounded-2xl bg-ink px-4 py-3 text-sm text-bg shadow-soft">
-          {toast.text}
+        <div key={toast.id} className="anim-toast pointer-events-auto flex items-center justify-between gap-3 rounded-2xl bg-ink px-4 py-3 text-sm text-bg shadow-soft">
+          <span>{toast.text}</span>
+          {toast.undo && (
+            <button type="button" className="shrink-0 font-semibold" onClick={() => undoImport()}>
+              Отменить
+            </button>
+          )}
         </div>
       ))}
     </div>

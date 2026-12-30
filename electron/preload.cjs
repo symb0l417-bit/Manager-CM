@@ -45,7 +45,13 @@ contextBridge.exposeInMainWorld("electronAPI", {
   writeTree: (input) => ipcRenderer.invoke("fs:write-tree", input),
   uploadTemplate: (input) => ipcRenderer.invoke("fs:upload-template", input),
   listDir: (input) => ipcRenderer.invoke("fs:list-dir", input),
-  scanProjects: (root) => ipcRenderer.invoke("fs:scan-projects", root),
+  scanProjects: (input) => ipcRenderer.invoke("fs:scan-projects", input),
+  onScanProgress: (callback) => {
+    const listener = (_event, seen) => callback(seen);
+    ipcRenderer.on("fs:scan-progress", listener);
+    return () => ipcRenderer.removeListener("fs:scan-progress", listener);
+  },
+  takeFolders: (input) => ipcRenderer.invoke("fs:take-folders", input),
   copyVersion: (input) => ipcRenderer.invoke("fs:copy-version", input),
   loadChat: (root) => ipcRenderer.invoke("chat:load", root),
   saveChat: (input) => ipcRenderer.invoke("chat:save", input),
