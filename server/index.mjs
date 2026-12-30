@@ -805,9 +805,13 @@ function applyOp(op, user) {
     if (!text || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return null;
     const allowed = new Set((Array.isArray(db.settings?.groups) ? db.settings.groups : []).map((group) => group && group.id).filter(Boolean));
     const groupIds = [...new Set((Array.isArray(value.groupIds) ? value.groupIds : []).map((item) => String(item || "")).filter((item) => allowed.has(item)))].slice(0, 12);
-    const repeat = value.repeat === "day" || value.repeat === "week" || value.repeat === "month" ? value.repeat : "";
+    const repeat = value.repeat === "day" || value.repeat === "week" || value.repeat === "month" || value.repeat === "year" ? value.repeat : "";
+    const every = Math.min(99, Math.max(1, Math.round(Number(value.every) || 1)));
+    const weekdays = [...new Set((Array.isArray(value.weekdays) ? value.weekdays : []).map((item) => Number(item)).filter((item) => item >= 0 && item <= 6))].slice(0, 7);
+    const monthMode = value.monthMode === "weekday" ? "weekday" : "date";
     const until = /^\d{4}-\d{2}-\d{2}$/.test(String(value.until || "")) ? String(value.until).slice(0, 10) : "";
-    const doneDays = [...new Set((Array.isArray(value.doneDays) ? value.doneDays : []).map((item) => String(item || "").slice(0, 10)).filter((item) => /^\d{4}-\d{2}-\d{2}$/.test(item)))].slice(0, 400);
+    const count = Math.min(999, Math.max(0, Math.round(Number(value.count) || 0)));
+    const doneDays = [...new Set((Array.isArray(value.doneDays) ? value.doneDays : []).map((item) => String(item || "").slice(0, 10)).filter((item) => /^\d{4}-\d{2}-\d{2}$/.test(item)))].slice(0, 2000);
     value = {
       id,
       day,
@@ -815,7 +819,11 @@ function applyOp(op, user) {
       text,
       done: Boolean(value.done),
       repeat,
+      every: repeat ? every : 1,
+      weekdays: repeat === "week" ? weekdays : [],
+      monthMode: repeat === "month" ? monthMode : "date",
       until: repeat ? until : "",
+      count: repeat ? count : 0,
       doneDays: repeat ? doneDays : [],
       scope: "team",
       groupIds,

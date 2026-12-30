@@ -154,8 +154,12 @@ export type BoardItem = {
   kind: "task" | "note";
   text: string;
   done?: boolean;
-  repeat?: "" | "day" | "week" | "month";
+  repeat?: "" | "day" | "week" | "month" | "year";
+  every?: number;
+  weekdays?: number[];
+  monthMode?: "date" | "weekday";
   until?: string | null;
+  count?: number | null;
   doneDays?: string[];
   scope: "local" | "team";
   groupIds?: string[];

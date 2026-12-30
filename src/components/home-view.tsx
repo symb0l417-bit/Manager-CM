@@ -242,8 +242,13 @@ function DueCalendar({ projects }: { projects: Project[] }) {
   const [kind, setKind] = useState<BoardItem["kind"]>("task");
   const [scope, setScope] = useState<BoardItem["scope"]>("local");
   const [pickedGroups, setPickedGroups] = useState<string[]>([]);
-  const [repeat, setRepeat] = useState<BoardItem["repeat"]>("");
+  const [repeatUnit, setRepeatUnit] = useState<BoardItem["repeat"]>("");
+  const [every, setEvery] = useState(1);
+  const [weekdays, setWeekdays] = useState<number[]>([]);
+  const [monthMode, setMonthMode] = useState<"date" | "weekday">("date");
+  const [endMode, setEndMode] = useState<"never" | "date" | "count">("never");
   const [until, setUntil] = useState("");
+  const [times, setTimes] = useState(10);
   const year = cursor.getFullYear();
   const month = cursor.getMonth();
   const today = dayKey(new Date());
@@ -346,7 +351,16 @@ function DueCalendar({ projects }: { projects: Project[] }) {
             className="grid gap-2"
             onSubmit={(event) => {
               event.preventDefault();
-              addBoardItem(selected, kind, scope, text, scope === "team" ? pickedGroups : [], kind === "task" ? repeat : "", until);
+              addBoardItem(selected, kind, scope, text, scope === "team" ? pickedGroups : [], kind === "task" && repeatUnit
+                ? {
+                    unit: repeatUnit,
+                    every,
+                    weekdays: repeatUnit === "week" ? (weekdays.length ? weekdays : [parseDay(selected).getDay()]) : [],
+                    monthMode,
+                    until: endMode === "date" ? until : "",
+                    count: endMode === "count" ? times : 0,
+                  }
+                : undefined);
               setText("");
             }}
           >
@@ -361,18 +375,79 @@ function DueCalendar({ projects }: { projects: Project[] }) {
                 <option value="team">Команда</option>
               </select>
               {kind === "task" && (
-                <select className={selectClass} value={repeat || ""} onChange={(event) => setRepeat(event.target.value as BoardItem["repeat"])}>
+                <select className={selectClass} value={repeatUnit || ""} onChange={(event) => setRepeatUnit(event.target.value as BoardItem["repeat"])}>
                   <option value="">Без повтора</option>
-                  <option value="day">Каждый день</option>
-                  <option value="week">Каждую неделю</option>
-                  <option value="month">Каждый месяц</option>
+                  <option value="day">Дни</option>
+                  <option value="week">Недели</option>
+                  <option value="month">Месяцы</option>
+                  <option value="year">Годы</option>
                 </select>
-              )}
-              {kind === "task" && repeat && (
-                <input className={selectClass} type="date" value={until} min={selected} onChange={(event) => setUntil(event.target.value)} />
               )}
               <Button type="submit" disabled={!text.trim()}>Добавить</Button>
             </div>
+            {kind === "task" && repeatUnit && (
+              <div className="grid gap-2 rounded-2xl bg-surface-2 p-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-xs text-muted">Каждые</span>
+                  <input
+                    className="h-10 w-16 rounded-full border border-line bg-surface px-3 text-sm"
+                    type="number"
+                    min={1}
+                    max={99}
+                    value={every}
+                    onChange={(event) => setEvery(Math.min(99, Math.max(1, Number(event.target.value) || 1)))}
+                  />
+                  <span className="text-xs text-muted">{repeatNoun(repeatUnit, every)}</span>
+                </div>
+                {repeatUnit === "week" && (
+                  <div className="flex flex-wrap gap-1">
+                    {WEEKDAYS.map((entry) => {
+                      const active = (weekdays.length ? weekdays : [parseDay(selected).getDay()]).includes(entry.id);
+                      return (
+                        <button
+                          key={entry.id}
+                          type="button"
+                          aria-pressed={active}
+                          className={active ? "rounded-full bg-ink px-2.5 py-1 text-xs text-bg" : "rounded-full bg-surface px-2.5 py-1 text-xs"}
+                          onClick={() => {
+                            const base = weekdays.length ? weekdays : [parseDay(selected).getDay()];
+                            setWeekdays(active ? (base.length > 1 ? base.filter((id) => id !== entry.id) : base) : [...base, entry.id]);
+                          }}
+                        >
+                          {entry.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+                {repeatUnit === "month" && (
+                  <div className="flex flex-wrap gap-1">
+                    <button type="button" className={monthMode === "date" ? "rounded-full bg-ink px-3 py-1 text-xs text-bg" : "rounded-full bg-surface px-3 py-1 text-xs"} onClick={() => setMonthMode("date")}>Это число</button>
+                    <button type="button" className={monthMode === "weekday" ? "rounded-full bg-ink px-3 py-1 text-xs text-bg" : "rounded-full bg-surface px-3 py-1 text-xs"} onClick={() => setMonthMode("weekday")}>Этот день недели</button>
+                  </div>
+                )}
+                <div className="flex flex-wrap items-center gap-2">
+                  <select className={selectClass} value={endMode} onChange={(event) => setEndMode(event.target.value as "never" | "date" | "count")}>
+                    <option value="never">Без конца</option>
+                    <option value="date">До даты</option>
+                    <option value="count">Сколько раз</option>
+                  </select>
+                  {endMode === "date" && (
+                    <input className={selectClass} type="date" value={until} min={selected} onChange={(event) => setUntil(event.target.value)} />
+                  )}
+                  {endMode === "count" && (
+                    <input
+                      className="h-10 w-16 rounded-full border border-line bg-surface px-3 text-sm"
+                      type="number"
+                      min={1}
+                      max={999}
+                      value={times}
+                      onChange={(event) => setTimes(Math.min(999, Math.max(1, Number(event.target.value) || 1)))}
+                    />
+                  )}
+                </div>
+              </div>
+            )}
             {scope === "team" && assignable.length > 0 && (
               <div className="flex flex-wrap gap-1.5">
                 {assignable.map((group) => {
@@ -452,7 +527,7 @@ function DayRow({
   const mine = item.userId === sessionId;
   const author = people.find((person) => person.id === item.userId)?.name ?? "";
   const names = (item.groupIds ?? []).map((id) => groups.find((group) => group.id === id)?.name).filter(Boolean);
-  const repeatLabel = item.repeat === "day" ? "каждый день" : item.repeat === "week" ? "каждую неделю" : item.repeat === "month" ? "каждый месяц" : "";
+  const repeatLabel = describeRepeat(item);
   return (
     <li className="flex items-center gap-2 py-1 text-sm">
       {item.kind === "task" ? (
@@ -475,31 +550,117 @@ function DayRow({
   );
 }
 
+const WEEKDAYS = [
+  { id: 1, label: "пн" },
+  { id: 2, label: "вт" },
+  { id: 3, label: "ср" },
+  { id: 4, label: "чт" },
+  { id: 5, label: "пт" },
+  { id: 6, label: "сб" },
+  { id: 0, label: "вс" },
+];
+
+function plural(value: number, one: string, few: string, many: string) {
+  const mod10 = value % 10;
+  const mod100 = value % 100;
+  if (mod10 === 1 && mod100 !== 11) return one;
+  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return few;
+  return many;
+}
+
+function repeatNoun(unit: BoardItem["repeat"], every: number) {
+  if (unit === "week") return plural(every, "неделю", "недели", "недель");
+  if (unit === "month") return plural(every, "месяц", "месяца", "месяцев");
+  if (unit === "year") return plural(every, "год", "года", "лет");
+  return plural(every, "день", "дня", "дней");
+}
+
+function describeRepeat(item: BoardItem) {
+  if (!item.repeat) return "";
+  const every = Math.max(1, item.every || 1);
+  const once: Record<string, string> = { day: "каждый день", week: "каждую неделю", month: "каждый месяц", year: "каждый год" };
+  const base = every === 1 ? once[item.repeat] : `каждые ${every} ${repeatNoun(item.repeat, every)}`;
+  const days = item.repeat === "week" && item.weekdays?.length
+    ? ` (${item.weekdays.map((id) => WEEKDAYS.find((entry) => entry.id === id)?.label).filter(Boolean).join(" ")})`
+    : "";
+  const mode = item.repeat === "month" && item.monthMode === "weekday" ? ", день недели" : "";
+  const end = item.count ? `, ${item.count} раз` : item.until && item.until !== autoUntil(item.day) ? `, до ${item.until}` : "";
+  return `${base}${days}${mode}${end}`;
+}
+
 function parseDay(key: string) {
   const [year, month, day] = key.split("-").map(Number);
   return new Date(year, (month || 1) - 1, day || 1);
 }
 
 function occursOn(item: BoardItem, key: string) {
-  if (!key || key < item.day) return false;
-  if (!item.repeat) return item.day === key;
-  const end = item.until && item.until >= item.day ? item.until : "";
-  if (end && key > end) return false;
-  if (!end) {
-    const cap = parseDay(item.day);
-    cap.setDate(cap.getDate() + 90);
-    const limit = `${cap.getFullYear()}-${String(cap.getMonth() + 1).padStart(2, "0")}-${String(cap.getDate()).padStart(2, "0")}`;
-    if (key > limit) return false;
-  }
-  if (item.repeat === "day") return true;
-  const from = parseDay(item.day);
-  const to = parseDay(key);
-  if (item.repeat === "week") return from.getDay() === to.getDay();
-  if (item.repeat === "month") {
-    const last = new Date(to.getFullYear(), to.getMonth() + 1, 0).getDate();
-    return to.getDate() === Math.min(from.getDate(), last);
+  if (!hits(item, key)) return false;
+  const count = item.count || 0;
+  if (!count) return true;
+  let seen = 0;
+  const cursor = parseDay(item.day);
+  const target = parseDay(key).getTime();
+  for (let step = 0; step < 20000 && cursor.getTime() <= target; step += 1) {
+    const stamp = dayKey(cursor);
+    if (hits(item, stamp)) {
+      seen += 1;
+      if (stamp === key) return seen <= count;
+    }
+    cursor.setDate(cursor.getDate() + 1);
   }
   return false;
+}
+
+function autoUntil(day: string) {
+  const date = parseDay(day);
+  date.setDate(date.getDate() + 90);
+  return dayKey(date);
+}
+
+function hits(item: BoardItem, key: string) {
+  if (!key || key < item.day || !item.repeat) return Boolean(key) && item.day === key;
+  const until = item.until && item.until !== autoUntil(item.day) ? item.until : "";
+  if (until && key > until) return false;
+  const every = Math.max(1, item.every || 1);
+  const diff = dayDiff(item.day, key);
+  if (diff < 0) return false;
+  if (item.repeat === "day") return diff % every === 0;
+  if (item.repeat === "week") {
+    const wanted = item.weekdays?.length ? item.weekdays : [parseDay(item.day).getDay()];
+    if (!wanted.includes(parseDay(key).getDay())) return false;
+    return weekIndex(item.day, key) % every === 0;
+  }
+  if (item.repeat === "year") {
+    const from = parseDay(item.day);
+    const to = parseDay(key);
+    const years = to.getFullYear() - from.getFullYear();
+    if (years < 0 || years % every !== 0) return false;
+    const last = new Date(to.getFullYear(), from.getMonth() + 1, 0).getDate();
+    return to.getMonth() === from.getMonth() && to.getDate() === Math.min(from.getDate(), last);
+  }
+  const from = parseDay(item.day);
+  const to = parseDay(key);
+  const months = (to.getFullYear() - from.getFullYear()) * 12 + (to.getMonth() - from.getMonth());
+  if (months < 0 || months % every !== 0) return false;
+  if (item.monthMode === "weekday") {
+    return to.getDay() === from.getDay() && Math.floor((to.getDate() - 1) / 7) === Math.floor((from.getDate() - 1) / 7);
+  }
+  const last = new Date(to.getFullYear(), to.getMonth() + 1, 0).getDate();
+  return to.getDate() === Math.min(from.getDate(), last);
+}
+
+function dayDiff(from: string, to: string) {
+  return Math.round((parseDay(to).getTime() - parseDay(from).getTime()) / 86400000);
+}
+
+function weekIndex(from: string, to: string) {
+  const monday = (date: Date) => {
+    const copy = new Date(date);
+    copy.setDate(copy.getDate() - ((copy.getDay() + 6) % 7));
+    copy.setHours(0, 0, 0, 0);
+    return copy;
+  };
+  return Math.round((monday(parseDay(to)).getTime() - monday(parseDay(from)).getTime()) / (7 * 86400000));
 }
 
 function taskDone(item: BoardItem, key: string) {

@@ -181,7 +181,21 @@ export type StudioState = Data & {
   setModal: (modal: Modal | null) => void;
   closeTransient: () => void;
   pushToast: (text: string) => void;
-  addBoardItem: (day: string, kind: BoardItem["kind"], scope: BoardItem["scope"], text: string, groupIds?: string[], repeat?: BoardItem["repeat"], until?: string) => void;
+  addBoardItem: (
+    day: string,
+    kind: BoardItem["kind"],
+    scope: BoardItem["scope"],
+    text: string,
+    groupIds?: string[],
+    rule?: {
+      unit?: BoardItem["repeat"];
+      every?: number;
+      weekdays?: number[];
+      monthMode?: BoardItem["monthMode"];
+      until?: string;
+      count?: number;
+    },
+  ) => void;
   toggleBoardItem: (id: string, day?: string) => void;
   removeBoardItem: (id: string) => void;
   toggleTheme: () => void;
@@ -449,29 +463,31 @@ export const useStudio = create<StudioState>()(
           set((state) => ({ toasts: state.toasts.filter((toast) => toast.id !== id) }));
         }, 2800);
       },
-      addBoardItem: (day, kind, scope, text, groupIds, repeat, until) => {
+      addBoardItem: (day, kind, scope, text, groupIds, rule) => {
         const user = actorOf(get());
         const body = text.trim().slice(0, 280);
         if (!user || !body || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return;
         const groups = scope === "team" ? (groupIds ?? []).slice(0, 12) : [];
-        const cycle = kind === "task" && (repeat === "day" || repeat === "week" || repeat === "month") ? repeat : "";
-        let end = "";
-        if (cycle) {
-          if (until && /^\d{4}-\d{2}-\d{2}$/.test(until) && until >= day) end = until;
-          else {
-            const date = new Date(`${day}T12:00:00`);
-            date.setDate(date.getDate() + 90);
-            end = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
-          }
-        }
+        const unit = kind === "task" && (rule?.unit === "day" || rule?.unit === "week" || rule?.unit === "month" || rule?.unit === "year") ? rule.unit : "";
+        const every = unit ? Math.min(99, Math.max(1, Math.round(rule?.every || 1))) : 1;
+        const weekdays = unit === "week"
+          ? [...new Set((rule?.weekdays ?? []).map((value) => Number(value)).filter((value) => value >= 0 && value <= 6))].slice(0, 7)
+          : [];
+        const monthMode = unit === "month" && rule?.monthMode === "weekday" ? "weekday" : "date";
+        const until = unit && rule?.until && /^\d{4}-\d{2}-\d{2}$/.test(rule.until) && rule.until >= day ? rule.until : null;
+        const count = unit ? Math.min(999, Math.max(0, Math.round(rule?.count || 0))) : 0;
         const item: BoardItem = {
           id: uid(),
           day,
           kind,
           text: body,
           done: false,
-          repeat: cycle,
-          until: end || null,
+          repeat: unit,
+          every,
+          weekdays,
+          monthMode,
+          until,
+          count: count || null,
           doneDays: [],
           scope,
           groupIds: groups,
