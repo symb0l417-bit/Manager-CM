@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { format } from "date-fns";
 import { Download, Folder, Paperclip, Pencil, Send, Smile, X } from "lucide-react";
 import { formatSmart, sharedFilesPath } from "@/lib/format";
@@ -559,29 +560,32 @@ function Attachment({ file, root, folder, mine }: { file: ChatAttachment; root: 
     });
   }
 
-  if (file.mime.startsWith("image/") && src) {
+  const image = file.mime.startsWith("image/") || /\.(png|jpe?g|gif|webp|bmp)$/i.test(file.name);
+  if (image && src) {
     return (
       <>
         <button type="button" className="mt-2 block" onClick={() => setOpen(true)}>
           <img src={src} alt={file.name} className="max-h-48 rounded-xl object-cover" />
         </button>
-        {open && (
-          <div className="z-modal fixed inset-0 flex flex-col bg-ink-fixed/80 p-4" onClick={() => setOpen(false)}>
-            <div className="flex justify-end gap-2" onClick={(event) => event.stopPropagation()}>
-              <button type="button" className="flex items-center gap-2 rounded-full bg-paper px-3 py-2 text-sm text-ink-fixed" onClick={reveal}>
-                Открыть
-              </button>
-              <button type="button" className="flex items-center gap-2 rounded-full bg-paper px-3 py-2 text-sm text-ink-fixed" onClick={save}>
-                <Download className="size-4" />
-                Сохранить
-              </button>
-              <button type="button" aria-label="Закрыть" className="grid size-10 place-items-center rounded-full bg-paper text-ink-fixed" onClick={() => setOpen(false)}>
-                <X className="size-4" />
-              </button>
-            </div>
-            <img src={src} alt={file.name} className="m-auto max-h-[calc(100%-4rem)] max-w-full object-contain" onClick={(event) => event.stopPropagation()} />
-          </div>
-        )}
+        {open &&
+          createPortal(
+            <div className="fixed inset-0 flex flex-col p-4" style={{ zIndex: 90, background: "rgb(30 27 24 / 0.86)" }} onClick={() => setOpen(false)}>
+              <div className="flex justify-end gap-2" onClick={(event) => event.stopPropagation()}>
+                <button type="button" className="rounded-full bg-white px-3 py-2 text-sm text-ink-fixed" onClick={reveal}>
+                  Открыть
+                </button>
+                <button type="button" className="flex items-center gap-2 rounded-full bg-white px-3 py-2 text-sm text-ink-fixed" onClick={save}>
+                  <Download className="size-4" />
+                  Сохранить
+                </button>
+                <button type="button" aria-label="Закрыть" className="grid size-10 place-items-center rounded-full bg-white text-ink-fixed" onClick={() => setOpen(false)}>
+                  <X className="size-4" />
+                </button>
+              </div>
+              <img src={src} alt={file.name} className="m-auto max-h-[calc(100%-4rem)] max-w-full object-contain" onClick={(event) => event.stopPropagation()} />
+            </div>,
+            document.body,
+          )}
       </>
     );
   }

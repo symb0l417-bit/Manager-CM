@@ -1,10 +1,11 @@
 import { useState, type ReactNode } from "react";
-import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, LayoutGrid, List } from "lucide-react";
+import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, LayoutGrid, List, Plus } from "lucide-react";
 import { cn } from "@/lib/cn";
+import { autoUntil, occursOn, parseDay, taskDone } from "@/lib/board";
 import { canSeeByGroups, canSeeVault, hello, KIND_LABEL, projectsCount, todayLabel, toneFill } from "@/lib/format";
 import { can } from "@/lib/access";
 import { useSessionUser, useStudio, useVisibleProjects } from "@/lib/store";
-import type { BoardItem, Person, Project, TeamGroup } from "@/lib/types";
+import type { BoardItem, BoardReminder, Person, Project, TeamGroup } from "@/lib/types";
 import { Button, EmptyState, FolderShape, ModalFrame, fieldClass, selectClass } from "@/components/ui";
 import { ProjectCard, ProjectRow } from "@/components/project-card";
 
@@ -249,6 +250,9 @@ function DueCalendar({ projects }: { projects: Project[] }) {
   const [endMode, setEndMode] = useState<"never" | "date" | "count">("never");
   const [until, setUntil] = useState("");
   const [times, setTimes] = useState(10);
+  const [composing, setComposing] = useState(false);
+  const [clock, setClock] = useState("");
+  const [reminders, setReminders] = useState<BoardReminder[]>([]);
   const year = cursor.getFullYear();
   const month = cursor.getMonth();
   const today = dayKey(new Date());
@@ -287,7 +291,7 @@ function DueCalendar({ projects }: { projects: Project[] }) {
           const marks = items.filter((item) => occursOn(item, key));
           const shown = [
             ...due.map((project) => ({ id: project.id, label: project.name, late: key < today && project.status !== "done", kind: "project" as const, done: false })),
-            ...marks.map((item) => ({ id: item.id, label: item.text, late: false, kind: item.kind, done: taskDone(item, key) })),
+            ...marks.map((item) => ({ id: item.id, label: `${item.time ? `${item.time} ` : ""}${item.text}`, late: false, kind: item.kind, done: taskDone(item, key) })),
           ];
           return (
             <div
@@ -297,7 +301,10 @@ function DueCalendar({ projects }: { projects: Project[] }) {
                 !edge && "border-r",
                 selected === key && "bg-sky-soft/70",
               )}
-              onClick={() => setSelected(key)}
+              onClick={() => {
+                setComposing(false);
+                setSelected(key);
+              }}
             >
               <button
                 type="button"
@@ -343,163 +350,234 @@ function DueCalendar({ projects }: { projects: Project[] }) {
       </div>
       {selected && (
         <ModalFrame
-          wide
+          roomy
           title={new Date(`${selected}T12:00:00`).toLocaleDateString("ru-RU", { day: "numeric", month: "long", weekday: "long" })}
-          onClose={() => setSelected("")}
+          onClose={() => {
+            setComposing(false);
+            setSelected("");
+          }}
+          action={
+            <button
+              type="button"
+              aria-label="Добавить"
+              aria-pressed={composing}
+              className="ui-press grid size-9 place-items-center rounded-full hover:bg-surface-2"
+              onClick={() => setComposing((value) => !value)}
+            >
+              <Plus className={cn("size-4 transition-transform", composing && "rotate-45")} />
+            </button>
+          }
         >
-          <form
-            className="grid gap-2"
-            onSubmit={(event) => {
-              event.preventDefault();
-              addBoardItem(selected, kind, scope, text, scope === "team" ? pickedGroups : [], kind === "task" && repeatUnit
-                ? {
-                    unit: repeatUnit,
-                    every,
-                    weekdays: repeatUnit === "week" ? (weekdays.length ? weekdays : [parseDay(selected).getDay()]) : [],
-                    monthMode,
-                    until: endMode === "date" ? until : "",
-                    count: endMode === "count" ? times : 0,
-                  }
-                : undefined);
-              setText("");
-            }}
-          >
-            <input className={fieldClass} value={text} placeholder="Задача или заметка" onChange={(event) => setText(event.target.value)} />
-            <div className="flex flex-wrap gap-2">
-              <select className={selectClass} value={kind} onChange={(event) => setKind(event.target.value as BoardItem["kind"])}>
-                <option value="task">Задача</option>
-                <option value="note">Заметка</option>
-              </select>
-              <select className={selectClass} value={scope} onChange={(event) => setScope(event.target.value as BoardItem["scope"])}>
-                <option value="local">Лично</option>
-                <option value="team">Команда</option>
-              </select>
-              {kind === "task" && (
-                <select className={selectClass} value={repeatUnit || ""} onChange={(event) => setRepeatUnit(event.target.value as BoardItem["repeat"])}>
-                  <option value="">Без повтора</option>
-                  <option value="day">Дни</option>
-                  <option value="week">Недели</option>
-                  <option value="month">Месяцы</option>
-                  <option value="year">Годы</option>
+          {composing && (
+            <form
+              className="mb-4 grid gap-2 rounded-3xl border border-line bg-bg/60 p-3"
+              onSubmit={(event) => {
+                event.preventDefault();
+                addBoardItem(selected, kind, scope, text, scope === "team" ? pickedGroups : [], {
+                  unit: kind === "task" ? repeatUnit : "",
+                  every,
+                  weekdays: repeatUnit === "week" ? (weekdays.length ? weekdays : [parseDay(selected).getDay()]) : [],
+                  monthMode,
+                  until: endMode === "date" ? until : "",
+                  count: endMode === "count" ? times : 0,
+                  time: kind === "task" ? clock : "",
+                  reminders: kind === "task" ? reminders : [],
+                });
+                setText("");
+                setComposing(false);
+              }}
+            >
+              <input className={fieldClass} value={text} placeholder={kind === "note" ? "Заметка" : "Задача"} onChange={(event) => setText(event.target.value)} />
+              <div className="flex flex-wrap gap-2">
+                <select className={selectClass} value={kind} onChange={(event) => setKind(event.target.value as BoardItem["kind"])}>
+                  <option value="task">Задача</option>
+                  <option value="note">Заметка</option>
                 </select>
-              )}
-              <Button type="submit" disabled={!text.trim()}>Добавить</Button>
-            </div>
-            {kind === "task" && repeatUnit && (
-              <div className="grid gap-2 rounded-2xl bg-surface-2 p-2">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-xs text-muted">Каждые</span>
-                  <input
-                    className="h-10 w-16 rounded-full border border-line bg-surface px-3 text-sm"
-                    type="number"
-                    min={1}
-                    max={99}
-                    value={every}
-                    onChange={(event) => setEvery(Math.min(99, Math.max(1, Number(event.target.value) || 1)))}
-                  />
-                  <span className="text-xs text-muted">{repeatNoun(repeatUnit, every)}</span>
-                </div>
-                {repeatUnit === "week" && (
-                  <div className="flex flex-wrap gap-1">
-                    {WEEKDAYS.map((entry) => {
-                      const active = (weekdays.length ? weekdays : [parseDay(selected).getDay()]).includes(entry.id);
-                      return (
-                        <button
-                          key={entry.id}
-                          type="button"
-                          aria-pressed={active}
-                          className={active ? "rounded-full bg-ink px-2.5 py-1 text-xs text-bg" : "rounded-full bg-surface px-2.5 py-1 text-xs"}
-                          onClick={() => {
-                            const base = weekdays.length ? weekdays : [parseDay(selected).getDay()];
-                            setWeekdays(active ? (base.length > 1 ? base.filter((id) => id !== entry.id) : base) : [...base, entry.id]);
-                          }}
-                        >
-                          {entry.label}
-                        </button>
-                      );
-                    })}
-                  </div>
+                <select className={selectClass} value={scope} onChange={(event) => setScope(event.target.value as BoardItem["scope"])}>
+                  <option value="local">Лично</option>
+                  <option value="team">Команда</option>
+                </select>
+                {kind === "task" && (
+                  <input className={selectClass} type="time" value={clock} onChange={(event) => setClock(event.target.value)} />
                 )}
-                {repeatUnit === "month" && (
-                  <div className="flex flex-wrap gap-1">
-                    <button type="button" className={monthMode === "date" ? "rounded-full bg-ink px-3 py-1 text-xs text-bg" : "rounded-full bg-surface px-3 py-1 text-xs"} onClick={() => setMonthMode("date")}>Это число</button>
-                    <button type="button" className={monthMode === "weekday" ? "rounded-full bg-ink px-3 py-1 text-xs text-bg" : "rounded-full bg-surface px-3 py-1 text-xs"} onClick={() => setMonthMode("weekday")}>Этот день недели</button>
-                  </div>
-                )}
-                <div className="flex flex-wrap items-center gap-2">
-                  <select className={selectClass} value={endMode} onChange={(event) => setEndMode(event.target.value as "never" | "date" | "count")}>
-                    <option value="never">Без конца</option>
-                    <option value="date">До даты</option>
-                    <option value="count">Сколько раз</option>
+                {kind === "task" && (
+                  <select className={selectClass} value={repeatUnit || ""} onChange={(event) => setRepeatUnit(event.target.value as BoardItem["repeat"])}>
+                    <option value="">Без повтора</option>
+                    <option value="day">Дни</option>
+                    <option value="week">Недели</option>
+                    <option value="month">Месяцы</option>
+                    <option value="year">Годы</option>
                   </select>
-                  {endMode === "date" && (
-                    <input className={selectClass} type="date" value={until} min={selected} onChange={(event) => setUntil(event.target.value)} />
-                  )}
-                  {endMode === "count" && (
+                )}
+                <Button type="submit" disabled={!text.trim()}>Добавить</Button>
+              </div>
+              {kind === "task" && (
+                <div className="grid gap-2">
+                  {reminders.map((reminder, index) => (
+                    <div key={`${reminder.unit}-${index}`} className="flex flex-wrap items-center gap-2">
+                      <span className="text-xs text-muted">За</span>
+                      <input
+                        className="h-10 w-16 rounded-full border border-line bg-surface px-3 text-sm"
+                        type="number"
+                        min={1}
+                        max={999}
+                        value={reminder.amount}
+                        onChange={(event) => {
+                          const amount = Math.min(999, Math.max(1, Number(event.target.value) || 1));
+                          setReminders((current) => current.map((item, itemIndex) => (itemIndex === index ? { ...item, amount } : item)));
+                        }}
+                      />
+                      <select
+                        className={selectClass}
+                        value={reminder.unit}
+                        onChange={(event) => {
+                          const unit = event.target.value as BoardReminder["unit"];
+                          setReminders((current) => current.map((item, itemIndex) => (itemIndex === index ? { ...item, unit } : item)));
+                        }}
+                      >
+                        <option value="minute">минут</option>
+                        <option value="hour">часов</option>
+                        <option value="day">дней</option>
+                      </select>
+                      <button type="button" className="text-xs text-danger" onClick={() => setReminders((current) => current.filter((_, itemIndex) => itemIndex !== index))}>
+                        Убрать
+                      </button>
+                    </div>
+                  ))}
+                  <button type="button" className="w-fit text-sm text-muted" onClick={() => setReminders((current) => [...current, { amount: 15, unit: "minute" as const }].slice(0, 8))}>
+                    Напоминание
+                  </button>
+                </div>
+              )}
+              {kind === "task" && repeatUnit && (
+                <div className="grid gap-2 rounded-2xl bg-surface-2 p-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-xs text-muted">Каждые</span>
                     <input
                       className="h-10 w-16 rounded-full border border-line bg-surface px-3 text-sm"
                       type="number"
                       min={1}
-                      max={999}
-                      value={times}
-                      onChange={(event) => setTimes(Math.min(999, Math.max(1, Number(event.target.value) || 1)))}
+                      max={99}
+                      value={every}
+                      onChange={(event) => setEvery(Math.min(99, Math.max(1, Number(event.target.value) || 1)))}
                     />
+                    <span className="text-xs text-muted">{repeatNoun(repeatUnit, every)}</span>
+                  </div>
+                  {repeatUnit === "week" && (
+                    <div className="flex flex-wrap gap-1">
+                      {WEEKDAYS.map((entry) => {
+                        const active = (weekdays.length ? weekdays : [parseDay(selected).getDay()]).includes(entry.id);
+                        return (
+                          <button
+                            key={entry.id}
+                            type="button"
+                            aria-pressed={active}
+                            className={active ? "rounded-full bg-ink px-2.5 py-1 text-xs text-bg" : "rounded-full bg-surface px-2.5 py-1 text-xs"}
+                            onClick={() => {
+                              const base = weekdays.length ? weekdays : [parseDay(selected).getDay()];
+                              setWeekdays(active ? (base.length > 1 ? base.filter((id) => id !== entry.id) : base) : [...base, entry.id]);
+                            }}
+                          >
+                            {entry.label}
+                          </button>
+                        );
+                      })}
+                    </div>
                   )}
+                  {repeatUnit === "month" && (
+                    <div className="flex flex-wrap gap-1">
+                      <button type="button" className={monthMode === "date" ? "rounded-full bg-ink px-3 py-1 text-xs text-bg" : "rounded-full bg-surface px-3 py-1 text-xs"} onClick={() => setMonthMode("date")}>Это число</button>
+                      <button type="button" className={monthMode === "weekday" ? "rounded-full bg-ink px-3 py-1 text-xs text-bg" : "rounded-full bg-surface px-3 py-1 text-xs"} onClick={() => setMonthMode("weekday")}>Этот день недели</button>
+                    </div>
+                  )}
+                  <div className="flex flex-wrap items-center gap-2">
+                    <select className={selectClass} value={endMode} onChange={(event) => setEndMode(event.target.value as "never" | "date" | "count")}>
+                      <option value="never">Без конца</option>
+                      <option value="date">До даты</option>
+                      <option value="count">Сколько раз</option>
+                    </select>
+                    {endMode === "date" && (
+                      <input className={selectClass} type="date" value={until} min={selected} onChange={(event) => setUntil(event.target.value)} />
+                    )}
+                    {endMode === "count" && (
+                      <input
+                        className="h-10 w-16 rounded-full border border-line bg-surface px-3 text-sm"
+                        type="number"
+                        min={1}
+                        max={999}
+                        value={times}
+                        onChange={(event) => setTimes(Math.min(999, Math.max(1, Number(event.target.value) || 1)))}
+                      />
+                    )}
+                  </div>
                 </div>
-              </div>
-            )}
-            {scope === "team" && assignable.length > 0 && (
-              <div className="flex flex-wrap gap-1.5">
-                {assignable.map((group) => {
-                  const on = pickedGroups.includes(group.id);
-                  return (
+              )}
+              {scope === "team" && assignable.length > 0 && (
+                <div className="flex flex-wrap gap-1.5">
+                  {assignable.map((group) => {
+                    const on = pickedGroups.includes(group.id);
+                    return (
+                      <button
+                        key={group.id}
+                        type="button"
+                        aria-pressed={on}
+                        className={on ? "rounded-full bg-ink px-3 py-1 text-xs text-bg" : "rounded-full bg-surface px-3 py-1 text-xs"}
+                        onClick={() => setPickedGroups((current) => (on ? current.filter((id) => id !== group.id) : [...current, group.id]))}
+                      >
+                        {group.name}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </form>
+          )}
+          <div className="grid gap-3 lg:grid-cols-3">
+            <DayColumn title="Проекты" tone="bg-peach" empty="Нет проектов">
+              {projects
+                .filter((project) => (project.dueAt || "").slice(0, 10) === selected)
+                .map((project) => (
+                  <li key={project.id}>
                     <button
-                      key={group.id}
                       type="button"
-                      aria-pressed={on}
-                      className={on ? "rounded-full bg-ink px-3 py-1 text-xs text-bg" : "rounded-full bg-surface-2 px-3 py-1 text-xs"}
-                      onClick={() => setPickedGroups((current) => (on ? current.filter((id) => id !== group.id) : [...current, group.id]))}
+                      className={cn("w-full truncate rounded-2xl px-2 py-2 text-left text-sm font-medium hover:bg-surface", (project.dueAt || "").slice(0, 10) < today && project.status !== "done" && "text-danger")}
+                      onClick={() => {
+                        setSelected("");
+                        setDetail(project.id);
+                      }}
                     >
-                      {group.name}
+                      {project.name}
                     </button>
-                  );
-                })}
-              </div>
-            )}
-          </form>
-          <DayList title="Проекты" empty="Нет проектов">
-            {projects
-              .filter((project) => (project.dueAt || "").slice(0, 10) === selected)
-              .map((project) => (
-                <li key={project.id} className="flex items-center gap-2 py-1 text-sm">
-                  <button type="button" className="min-w-0 flex-1 truncate text-left font-medium" onClick={() => setDetail(project.id)}>
-                    {project.name}
-                  </button>
-                </li>
+                  </li>
+                ))}
+            </DayColumn>
+            <DayColumn title="Заметки" tone="bg-lilac" empty="Нет заметок">
+              {picked.filter((item) => item.kind === "note").map((item) => (
+                <DayRow key={item.id} item={item} day={selected} people={people} groups={groups} sessionId={sessionId} admin={me?.role === "admin"} onToggle={toggleBoardItem} onRemove={removeBoardItem} />
               ))}
-          </DayList>
-          <DayList title="Задачи" empty="Нет задач">
-            {picked.filter((item) => item.kind === "task").map((item) => (
-              <DayRow key={item.id} item={item} day={selected} people={people} groups={groups} sessionId={sessionId} admin={me?.role === "admin"} onToggle={toggleBoardItem} onRemove={removeBoardItem} />
-            ))}
-          </DayList>
-          <DayList title="Заметки" empty="Нет заметок">
-            {picked.filter((item) => item.kind === "note").map((item) => (
-              <DayRow key={item.id} item={item} day={selected} people={people} groups={groups} sessionId={sessionId} admin={me?.role === "admin"} onToggle={toggleBoardItem} onRemove={removeBoardItem} />
-            ))}
-          </DayList>
+            </DayColumn>
+            <DayColumn title="Задачи" tone="bg-sky" empty="Нет задач">
+              {picked.filter((item) => item.kind === "task").map((item) => (
+                <DayRow key={item.id} item={item} day={selected} people={people} groups={groups} sessionId={sessionId} admin={me?.role === "admin"} onToggle={toggleBoardItem} onRemove={removeBoardItem} />
+              ))}
+            </DayColumn>
+          </div>
         </ModalFrame>
       )}
     </section>
   );
 }
 
-function DayList({ title, empty, children }: { title: string; empty: string; children: ReactNode }) {
+function DayColumn({ title, tone, empty, children }: { title: string; tone: string; empty: string; children: ReactNode }) {
   const list = Array.isArray(children) ? children.filter(Boolean) : children ? [children] : [];
   return (
-    <section className="mt-4">
-      <h3 className="text-sm font-semibold">{title}</h3>
-      {list.length === 0 ? <p className="mt-1 text-sm text-muted">{empty}</p> : <ul className="mt-1">{children}</ul>}
+    <section className="flex min-h-72 flex-col rounded-3xl border border-line bg-bg/45 p-3">
+      <h3 className="flex items-center gap-2 text-sm font-semibold">
+        <span className={cn("size-2 rounded-full", tone)} />
+        {title}
+        <span className="ml-auto text-xs font-normal text-muted">{list.length}</span>
+      </h3>
+      {list.length === 0 ? <p className="mt-3 text-sm text-muted">{empty}</p> : <ul className="mt-2 grid gap-1">{children}</ul>}
     </section>
   );
 }
@@ -529,7 +607,7 @@ function DayRow({
   const names = (item.groupIds ?? []).map((id) => groups.find((group) => group.id === id)?.name).filter(Boolean);
   const repeatLabel = describeRepeat(item);
   return (
-    <li className="flex items-center gap-2 py-1 text-sm">
+    <li className="flex items-start gap-2 py-1.5 text-sm">
       {item.kind === "task" ? (
         <button type="button" aria-label={done ? "Снять" : "Готово"} className="grid size-5 place-items-center rounded-full border border-line" onClick={() => onToggle(item.id, day)}>
           {done ? "✓" : ""}
@@ -537,12 +615,16 @@ function DayRow({
       ) : (
         <span className="size-2 rounded-full bg-lilac" />
       )}
-      <span className={cn("min-w-0 flex-1 truncate", done && "text-muted line-through")}>{item.text}</span>
-      <span className="shrink-0 text-xs text-muted">
-        {item.scope === "team" ? author || "Команда" : "Лично"}
-        {repeatLabel ? ` · ${repeatLabel}` : ""}
-        {names.length ? ` · ${names.join(", ")}` : ""}
-      </span>
+      <div className="min-w-0 flex-1">
+        <p className={cn("truncate", done && "text-muted line-through")}>{item.text}</p>
+        <p className="truncate text-xs text-muted">
+          {item.time ? `${item.time} · ` : ""}
+          {item.scope === "team" ? author || "Команда" : "Лично"}
+          {repeatLabel ? ` · ${repeatLabel}` : ""}
+          {names.length ? ` · ${names.join(", ")}` : ""}
+          {remindLabel(item) ? ` · ${remindLabel(item)}` : ""}
+        </p>
+      </div>
       {(item.scope === "local" || mine || admin) && (
         <button type="button" className="text-xs text-danger" onClick={() => onRemove(item.id)}>Удалить</button>
       )}
@@ -588,83 +670,15 @@ function describeRepeat(item: BoardItem) {
   return `${base}${days}${mode}${end}`;
 }
 
-function parseDay(key: string) {
-  const [year, month, day] = key.split("-").map(Number);
-  return new Date(year, (month || 1) - 1, day || 1);
-}
-
-function occursOn(item: BoardItem, key: string) {
-  if (!hits(item, key)) return false;
-  const count = item.count || 0;
-  if (!count) return true;
-  let seen = 0;
-  const cursor = parseDay(item.day);
-  const target = parseDay(key).getTime();
-  for (let step = 0; step < 20000 && cursor.getTime() <= target; step += 1) {
-    const stamp = dayKey(cursor);
-    if (hits(item, stamp)) {
-      seen += 1;
-      if (stamp === key) return seen <= count;
-    }
-    cursor.setDate(cursor.getDate() + 1);
-  }
-  return false;
-}
-
-function autoUntil(day: string) {
-  const date = parseDay(day);
-  date.setDate(date.getDate() + 90);
-  return dayKey(date);
-}
-
-function hits(item: BoardItem, key: string) {
-  if (!key || key < item.day || !item.repeat) return Boolean(key) && item.day === key;
-  const until = item.until && item.until !== autoUntil(item.day) ? item.until : "";
-  if (until && key > until) return false;
-  const every = Math.max(1, item.every || 1);
-  const diff = dayDiff(item.day, key);
-  if (diff < 0) return false;
-  if (item.repeat === "day") return diff % every === 0;
-  if (item.repeat === "week") {
-    const wanted = item.weekdays?.length ? item.weekdays : [parseDay(item.day).getDay()];
-    if (!wanted.includes(parseDay(key).getDay())) return false;
-    return weekIndex(item.day, key) % every === 0;
-  }
-  if (item.repeat === "year") {
-    const from = parseDay(item.day);
-    const to = parseDay(key);
-    const years = to.getFullYear() - from.getFullYear();
-    if (years < 0 || years % every !== 0) return false;
-    const last = new Date(to.getFullYear(), from.getMonth() + 1, 0).getDate();
-    return to.getMonth() === from.getMonth() && to.getDate() === Math.min(from.getDate(), last);
-  }
-  const from = parseDay(item.day);
-  const to = parseDay(key);
-  const months = (to.getFullYear() - from.getFullYear()) * 12 + (to.getMonth() - from.getMonth());
-  if (months < 0 || months % every !== 0) return false;
-  if (item.monthMode === "weekday") {
-    return to.getDay() === from.getDay() && Math.floor((to.getDate() - 1) / 7) === Math.floor((from.getDate() - 1) / 7);
-  }
-  const last = new Date(to.getFullYear(), to.getMonth() + 1, 0).getDate();
-  return to.getDate() === Math.min(from.getDate(), last);
-}
-
-function dayDiff(from: string, to: string) {
-  return Math.round((parseDay(to).getTime() - parseDay(from).getTime()) / 86400000);
-}
-
-function weekIndex(from: string, to: string) {
-  const monday = (date: Date) => {
-    const copy = new Date(date);
-    copy.setDate(copy.getDate() - ((copy.getDay() + 6) % 7));
-    copy.setHours(0, 0, 0, 0);
-    return copy;
-  };
-  return Math.round((monday(parseDay(to)).getTime() - monday(parseDay(from)).getTime()) / (7 * 86400000));
-}
-
-function taskDone(item: BoardItem, key: string) {
-  if (item.kind !== "task") return false;
-  if (item.repeat) return (item.doneDays ?? []).includes(key);
-  return Boolean(item.done);
+function remindLabel(item: BoardItem) {
+  return (item.reminders ?? [])
+    .map((reminder) => {
+      const unit = reminder.unit === "hour"
+        ? plural(reminder.amount, "час", "часа", "часов")
+        : reminder.unit === "day"
+          ? plural(reminder.amount, "день", "дня", "дней")
+          : plural(reminder.amount, "минуту", "минуты", "минут");
+      return `за ${reminder.amount} ${unit}`;
+    })
+    .join(", ");
 }

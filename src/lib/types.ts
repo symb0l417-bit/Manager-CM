@@ -148,12 +148,19 @@ export type Settings = {
   groups?: TeamGroup[];
 };
 
+export type BoardReminder = {
+  amount: number;
+  unit: "minute" | "hour" | "day";
+};
+
 export type BoardItem = {
   id: string;
   day: string;
   kind: "task" | "note";
   text: string;
   done?: boolean;
+  time?: string | null;
+  reminders?: BoardReminder[];
   repeat?: "" | "day" | "week" | "month" | "year";
   every?: number;
   weekdays?: number[];

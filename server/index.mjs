@@ -812,12 +812,23 @@ function applyOp(op, user) {
     const until = /^\d{4}-\d{2}-\d{2}$/.test(String(value.until || "")) ? String(value.until).slice(0, 10) : "";
     const count = Math.min(999, Math.max(0, Math.round(Number(value.count) || 0)));
     const doneDays = [...new Set((Array.isArray(value.doneDays) ? value.doneDays : []).map((item) => String(item || "").slice(0, 10)).filter((item) => /^\d{4}-\d{2}-\d{2}$/.test(item)))].slice(0, 2000);
+    const time = /^([01]\d|2[0-3]):[0-5]\d$/.test(String(value.time || "")) ? String(value.time) : "";
+    const reminders = (Array.isArray(value.reminders) ? value.reminders : [])
+      .map((item) => {
+        const amount = Math.min(999, Math.max(1, Math.round(Number(item && item.amount) || 0)));
+        const unit = item && (item.unit === "minute" || item.unit === "hour" || item.unit === "day") ? item.unit : "";
+        return amount && unit ? { amount, unit } : null;
+      })
+      .filter(Boolean)
+      .slice(0, 8);
     value = {
       id,
       day,
       kind: value.kind === "note" ? "note" : "task",
       text,
       done: Boolean(value.done),
+      time,
+      reminders,
       repeat,
       every: repeat ? every : 1,
       weekdays: repeat === "week" ? weekdays : [],

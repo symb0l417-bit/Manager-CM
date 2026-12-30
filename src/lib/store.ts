@@ -29,12 +29,14 @@ import { connectionLog } from "@/lib/log";
 import { seedReadCursors } from "@/lib/chat-read";
 import { createSeed } from "@/lib/seed";
 import { copyVersion, materializeProject, moveFolder, openInApp, projectFiles, readImageFile, watchMoveProgress, autoProjectCover, chatFolder, duplicateFolder, loadChat, notifyDesktop, removeProjectDir, saveChat } from "@/lib/fs";
+import { occursOn, shiftDay, taskDone } from "@/lib/board";
 import { fitCover } from "@/lib/media";
 import {
   defaultFilters,
   type ChatMessage,
   type ChatRead,
   type BoardItem,
+  type BoardReminder,
   type Filters,
   type Modal,
   type Person,
@@ -194,6 +196,8 @@ export type StudioState = Data & {
       monthMode?: BoardItem["monthMode"];
       until?: string;
       count?: number;
+      time?: string;
+      reminders?: { amount: number; unit: "minute" | "hour" | "day" }[];
     },
   ) => void;
   toggleBoardItem: (id: string, day?: string) => void;
@@ -476,12 +480,24 @@ export const useStudio = create<StudioState>()(
         const monthMode = unit === "month" && rule?.monthMode === "weekday" ? "weekday" : "date";
         const until = unit && rule?.until && /^\d{4}-\d{2}-\d{2}$/.test(rule.until) && rule.until >= day ? rule.until : null;
         const count = unit ? Math.min(999, Math.max(0, Math.round(rule?.count || 0))) : 0;
+        const time = kind === "task" && /^([01]\d|2[0-3]):[0-5]\d$/.test(rule?.time || "") ? rule?.time : null;
+        const reminders = kind === "task"
+          ? (rule?.reminders ?? [])
+              .map((item) => ({
+                amount: Math.min(999, Math.max(1, Math.round(Number(item.amount) || 0))),
+                unit: item.unit === "hour" || item.unit === "day" ? item.unit : "minute" as const,
+              }))
+              .filter((item) => item.amount > 0)
+              .slice(0, 8)
+          : [];
         const item: BoardItem = {
           id: uid(),
           day,
           kind,
           text: body,
           done: false,
+          time,
+          reminders,
           repeat: unit,
           every,
           weekdays,
@@ -2027,6 +2043,56 @@ function checkDue() {
     void notifyDesktop("Срок сегодня", project.name);
   }
   if (changed) localStorage.setItem("cm-due-noted", JSON.stringify(book));
+  checkReminders();
+}
+
+function checkReminders() {
+  const state = useStudio.getState();
+  const user = state.people.find((person) => person.id === state.sessionUserId);
+  if (!user) return;
+  const now = new Date();
+  const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+  const groups = state.settings.groups ?? [];
+  const items: BoardItem[] = [...state.boardLocal, ...state.notes.filter((item) => canSeeByGroups(user, item.groupIds, groups))];
+  let book: Record<string, string> = {};
+  try {
+    const parsed = JSON.parse(localStorage.getItem("cm-reminded") || "{}") as Record<string, string>;
+    if (parsed && typeof parsed === "object") book = parsed;
+  } catch {
+    book = {};
+  }
+  let changed = false;
+  let sent = 0;
+  for (const item of items) {
+    if (item.kind !== "task" || !item.reminders?.length) continue;
+    const ahead = Math.max(1, ...item.reminders.map((entry) => (entry.unit === "day" ? entry.amount : 1)));
+    for (let offset = 0; offset <= Math.min(ahead, 370); offset += 1) {
+      const day = shiftDay(today, offset);
+      if (!occursOn(item, day) || taskDone(item, day)) continue;
+      const clock = item.time && /^([01]\d|2[0-3]):[0-5]\d$/.test(item.time) ? item.time : "09:00";
+      const [hour, minute] = clock.split(":").map(Number);
+      const event = new Date(`${day}T00:00:00`);
+      event.setHours(hour, minute, 0, 0);
+      const list: BoardReminder[] = item.reminders ?? [];
+      for (let index = 0; index < list.length; index += 1) {
+        const notice = list[index];
+        const span = notice.unit === "day" ? 86400000 : notice.unit === "hour" ? 3600000 : 60000;
+        const fire = event.getTime() - notice.amount * span;
+        if (now.getTime() < fire || now.getTime() > event.getTime() + 2 * 3600000) continue;
+        const key = `${item.id}:${day}:${notice.amount}${notice.unit}`;
+        if (book[key]) continue;
+        book[key] = "1";
+        changed = true;
+        sent += 1;
+        if (sent <= 4) {
+          const unit = notice.unit === "day" ? "дн." : notice.unit === "hour" ? "ч." : "мин.";
+          void notifyDesktop("Напоминание", `${item.text} · за ${notice.amount} ${unit}`);
+        }
+      }
+    }
+  }
+  if (sent > 4) void notifyDesktop("Напоминания", `Ещё ${sent - 4}`);
+  if (changed) localStorage.setItem("cm-reminded", JSON.stringify(book));
 }
 
 function enqueueChat(job: () => Promise<void>) {

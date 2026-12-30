@@ -208,12 +208,16 @@ export function ModalFrame({
   onClose,
   children,
   wide,
+  roomy,
+  action,
 }: {
   title: string;
   subtitle?: string;
   onClose: () => void;
   children: ReactNode;
   wide?: boolean;
+  roomy?: boolean;
+  action?: ReactNode;
 }) {
   return (
     <div className="z-modal fixed inset-0 flex items-end justify-center sm:items-center sm:p-6">
@@ -224,7 +228,7 @@ export function ModalFrame({
         aria-label={title}
         className={cn(
           "relative flex max-h-dvh w-full flex-col overflow-hidden rounded-t-3xl bg-surface shadow-soft anim-modal sm:rounded-3xl",
-          wide ? "sm:max-w-3xl" : "sm:max-w-lg",
+          roomy ? "sm:max-w-6xl" : wide ? "sm:max-w-3xl" : "sm:max-w-lg",
         )}
       >
         <header className="flex items-start justify-between gap-3 px-5 pt-5">
@@ -232,11 +236,14 @@ export function ModalFrame({
             <h2 className="text-lg font-semibold">{title}</h2>
             {subtitle && <p className="mt-1 text-sm text-pretty text-muted">{subtitle}</p>}
           </div>
-          <IconButton label="Закрыть" onClick={onClose}>
+          <div className="flex items-center gap-1">
+            {action}
+            <IconButton label="Закрыть" onClick={onClose}>
             <span aria-hidden="true" className="text-lg leading-none">
               ×
             </span>
-          </IconButton>
+            </IconButton>
+          </div>
         </header>
         <div className="overflow-y-auto px-5 py-4">{children}</div>
       </div>
