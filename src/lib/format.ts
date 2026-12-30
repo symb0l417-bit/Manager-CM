@@ -142,13 +142,6 @@ export function dueState(dueAt: string | null | undefined, status: Status, archi
   return { day, late: !archived && status !== "done" && day < today };
 }
 
-export function freshOpen(project: { openedBy?: { userId: string; at: string } | null }) {
-  const opened = project.openedBy;
-  if (!opened?.userId || !opened.at) return null;
-  if (Date.now() - new Date(opened.at).getTime() > 12 * 60 * 60 * 1000) return null;
-  return opened;
-}
-
 export function formatDay(iso: string) {
   return format(new Date(iso), "d MMM yyyy", { locale: ru });
 }

@@ -37,6 +37,7 @@ export function Desk() {
   const roles = useStudio((state) => state.settings.roles);
   const setView = useStudio((state) => state.setView);
   const people = useStudio((state) => state.people);
+  const groups = useStudio((state) => state.settings.groups);
   const selectedIds = useStudio((state) => state.selectedIds);
   const setModal = useStudio((state) => state.setModal);
   const archiveProjects = useStudio((state) => state.archiveProjects);
@@ -227,6 +228,27 @@ export function Desk() {
                 </option>
               ))}
             </select>
+            {groups && groups.length > 0 && (
+              <select
+                aria-label="Группа выбранных"
+                className="h-9 max-w-40 rounded-full bg-white/15 px-3 text-sm"
+                defaultValue=""
+                disabled={!can(user, roles, "project.edit")}
+                onChange={(event) => {
+                  const groupId = event.target.value;
+                  if (!groupId) return;
+                  patchProjects(selectedIds, { groupIds: [groupId] });
+                  event.target.value = "";
+                }}
+              >
+                <option value="">Группа</option>
+                {groups.map((group) => (
+                  <option key={group.id} value={group.id}>
+                    {group.name}
+                  </option>
+                ))}
+              </select>
+            )}
             {can(user, roles, "project.move") && (
               <button type="button" className="rounded-full px-3 py-2 text-sm" onClick={() => setModal({ kind: "move", ids: selectedIds })}>
                 Переместить

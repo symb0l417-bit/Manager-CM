@@ -166,17 +166,6 @@ function TodayFeed({ projects }: { projects: Project[] }) {
           userName: people.find((person) => person.id === event.userId)?.name ?? "",
           text: event.text,
         }));
-      const opened = project.openedBy;
-      if (opened && opened.at.slice(0, 10) === today) {
-        events.push({
-          id: `open-${project.id}`,
-          at: opened.at,
-          projectId: project.id,
-          projectName: project.name,
-          userName: people.find((person) => person.id === opened.userId)?.name ?? "",
-          text: "Открыл файл",
-        });
-      }
       return events;
     })
     .sort((a, b) => b.at.localeCompare(a.at));

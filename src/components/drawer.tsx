@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Archive, ArchiveRestore, CopyPlus, ExternalLink, FileSymlink, FolderInput, FolderOpen, Play, Send, Trash2, X } from "lucide-react";
-import { dueState, filePath, formatDay, formatDue, formatSmart, freshOpen, programForFile, sharedFilesPath, statusLabel, typeLabel, canSeeByGroups } from "@/lib/format";
+import { dueState, filePath, formatDay, formatDue, formatSmart, programForFile, sharedFilesPath, statusLabel, typeLabel, canSeeByGroups } from "@/lib/format";
 import { can, type AccessKey } from "@/lib/access";
 import { listDir, openDefault, openFolder, openInApp, readImageFile, type DirEntry } from "@/lib/fs";
 import { fileGlyph } from "@/lib/library";
@@ -30,9 +30,6 @@ function DrawerBody({ projectId }: { projectId: string }) {
   const openInFiles = useStudio((state) => state.openInFiles);
   const setModal = useStudio((state) => state.setModal);
   const updateProject = useStudio((state) => state.updateProject);
-  const setWorkingFile = useStudio((state) => state.setWorkingFile);
-  const markOpen = useStudio((state) => state.markOpen);
-  const releaseOpen = useStudio((state) => state.releaseOpen);
   const duplicateProject = useStudio((state) => state.duplicateProject);
   const addVersion = useStudio((state) => state.addVersion);
   const deleteVersion = useStudio((state) => state.deleteVersion);
@@ -65,14 +62,8 @@ function DrawerBody({ projectId }: { projectId: string }) {
   function openWith(file: string) {
     const matched = programForFile(file, settings);
     const target = filePath(vault!, project!, file);
-    const holder = freshOpen(project!);
-    if (holder && holder.userId !== user!.id) {
-      const name = people.find((person) => person.id === holder.userId)?.name ?? "коллега";
-      pushToast(`Файл открыт у ${name}`);
-    }
     if (!matched) {
       void openDefault(target).then((result) => {
-        if (result.ok) markOpen(project!.id);
         pushToast(result.ok ? "Открыто программой Windows" : result.error ?? "Не удалось открыть");
       });
       return;
@@ -83,7 +74,6 @@ function DrawerBody({ projectId }: { projectId: string }) {
       return;
     }
     void openInApp(programPath, target).then((result) => {
-      if (result.ok) markOpen(project!.id);
       pushToast(result.ok ? `Открыто в ${matched.label}` : result.error ?? "Не удалось открыть");
     });
   }
@@ -131,16 +121,6 @@ function DrawerBody({ projectId }: { projectId: string }) {
             </IconButton>
           </div>
           <p className="path mt-3 text-muted">{openPath || "Рабочий файл не выбран"}</p>
-          {openFile && allow("project.edit") && (
-            <button type="button" className="mt-1 text-sm text-danger" onClick={() => setWorkingFile(project.id, null)}>
-              Убрать рабочий файл
-            </button>
-          )}
-          {freshOpen(project) && (
-            <p className="mt-1 text-sm text-peach">
-              Открыто у {people.find((person) => person.id === freshOpen(project)?.userId)?.name ?? "коллеги"}
-            </p>
-          )}
           <div className="mt-3 flex flex-wrap gap-1">
             <IconButton label={openFile && program ? `Открыть в ${program.label}` : "Выбрать рабочий файл"} onClick={openApp}>
               <Play className="size-5" />
@@ -167,11 +147,6 @@ function DrawerBody({ projectId }: { projectId: string }) {
             {allow("project.create") && (
               <IconButton label="Дублировать" onClick={() => duplicateProject(project.id)}>
                 <CopyPlus className="size-5" />
-              </IconButton>
-            )}
-            {freshOpen(project)?.userId === user.id && (
-              <IconButton label="Закрыл файл" onClick={() => releaseOpen(project.id)}>
-                <X className="size-5" />
               </IconButton>
             )}
             {project.archived ? (

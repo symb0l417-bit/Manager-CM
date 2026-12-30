@@ -230,7 +230,7 @@ export type StudioState = Data & {
     id: string,
     patch: Partial<Pick<Project, "name" | "status" | "assigneeIds" | "tags" | "dueAt" | "groupIds" | "typeId">>,
   ) => void;
-  patchProjects: (ids: string[], patch: Partial<Pick<Project, "status" | "assigneeIds">>) => void;
+  patchProjects: (ids: string[], patch: Partial<Pick<Project, "status" | "assigneeIds" | "groupIds">>) => void;
   setCover: (id: string, cover: string | null, source: Project["coverSource"], quiet?: boolean) => void;
   addComment: (id: string, text: string) => void;
   deleteComment: (projectId: string, commentId: string) => void;
@@ -273,8 +273,6 @@ export type StudioState = Data & {
   deletedIds: { vaults: string[]; projects: string[] };
   disableVault: (id: string) => void;
   setWorkingFile: (id: string, file: string | null) => void;
-  markOpen: (id: string) => void;
-  releaseOpen: (id: string) => void;
   duplicateProject: (id: string) => void;
   toggleMember: (vaultId: string, userId: string) => void;
   setRole: (id: string, role: Person["role"]) => void;
@@ -854,6 +852,10 @@ export const useStudio = create<StudioState>()(
         const names = patch.assigneeIds
           ?.map((personId) => get().people.find((person) => person.id === personId)?.name)
           .filter((name): name is string => Boolean(name));
+        const addGroups = patch.groupIds ?? [];
+        const groupNames = addGroups
+          .map((groupId) => get().settings.groups?.find((group) => group.id === groupId)?.name)
+          .filter((name): name is string => Boolean(name));
         set((current) => ({
           projects: current.projects.map((item) => {
             if (!allow.has(item.id)) return item;
@@ -866,9 +868,18 @@ export const useStudio = create<StudioState>()(
             if (patch.assigneeIds && [...patch.assigneeIds].sort().join() !== [...item.assigneeIds].sort().join()) {
               texts.push(names && names.length ? `Исполнители: ${names.join(", ")}` : "Исполнители сняты");
             }
+            const nextGroups = addGroups.length
+              ? [...new Set([...(item.groupIds ?? []), ...addGroups])].slice(0, 12)
+              : item.groupIds;
+            const groupsChanged =
+              addGroups.length > 0 &&
+              [...(nextGroups ?? [])].sort().join() !== [...(item.groupIds ?? [])].sort().join();
+            if (groupsChanged) texts.push(groupNames.length ? `Группы: ${groupNames.join(", ")}` : "Группа");
+            if (!texts.length) return item;
             return {
               ...item,
               ...patch,
+              groupIds: addGroups.length ? nextGroups : item.groupIds,
               history: withEvents(item, user.id, texts),
               updatedAt: new Date().toISOString(),
             };
@@ -1620,29 +1631,6 @@ export const useStudio = create<StudioState>()(
           };
         });
         get().pushToast(file ? "Рабочий файл выбран" : "Рабочий файл снят");
-      },
-
-      markOpen: (id) => {
-        const user = actorOf(get());
-        if (!user) return;
-        const at = new Date().toISOString();
-        set((state) => ({
-          projects: state.projects.map((project) => {
-            if (project.id === id) return { ...project, openedBy: { userId: user.id, at } };
-            if (project.openedBy?.userId === user.id) return { ...project, openedBy: null };
-            return project;
-          }),
-        }));
-      },
-
-      releaseOpen: (id) => {
-        const user = actorOf(get());
-        if (!user) return;
-        set((state) => ({
-          projects: state.projects.map((project) =>
-            project.id === id && project.openedBy?.userId === user.id ? { ...project, openedBy: null } : project,
-          ),
-        }));
       },
 
       duplicateProject: (id) => {
