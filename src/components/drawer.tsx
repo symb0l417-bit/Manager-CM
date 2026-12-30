@@ -30,6 +30,7 @@ function DrawerBody({ projectId }: { projectId: string }) {
   const openInFiles = useStudio((state) => state.openInFiles);
   const setModal = useStudio((state) => state.setModal);
   const updateProject = useStudio((state) => state.updateProject);
+  const setWorkingFile = useStudio((state) => state.setWorkingFile);
   const markOpen = useStudio((state) => state.markOpen);
   const releaseOpen = useStudio((state) => state.releaseOpen);
   const duplicateProject = useStudio((state) => state.duplicateProject);
@@ -61,20 +62,38 @@ function DrawerBody({ projectId }: { projectId: string }) {
   const program = openFile ? programForFile(openFile, settings) : null;
   const comments = project.comments ?? [];
 
-  function openApp() {
-    if (!openFile) {
-      setModal({ kind: "working", projectId: project!.id });
-      return;
-    }
+  function openWith(file: string) {
+    const matched = programForFile(file, settings);
+    const target = filePath(vault!, project!, file);
     const holder = freshOpen(project!);
     if (holder && holder.userId !== user!.id) {
       const name = people.find((person) => person.id === holder.userId)?.name ?? "коллега";
       pushToast(`Файл открыт у ${name}`);
     }
-    void openInApp(settings.appPaths[program?.id ?? type!.appId], openPath).then((result) => {
+    if (!matched) {
+      void openDefault(target).then((result) => {
+        if (result.ok) markOpen(project!.id);
+        pushToast(result.ok ? "Открыто программой Windows" : result.error ?? "Не удалось открыть");
+      });
+      return;
+    }
+    const programPath = settings.appPaths[matched.id];
+    if (!programPath) {
+      pushToast(`Укажите путь к ${matched.label} в настройках`);
+      return;
+    }
+    void openInApp(programPath, target).then((result) => {
       if (result.ok) markOpen(project!.id);
-      pushToast(result.ok ? `Открыто в ${program?.label ?? typeLabel(type)}` : result.error ?? "Не удалось открыть");
+      pushToast(result.ok ? `Открыто в ${matched.label}` : result.error ?? "Не удалось открыть");
     });
+  }
+
+  function openApp() {
+    if (!openFile) {
+      setModal({ kind: "working", projectId: project!.id });
+      return;
+    }
+    openWith(openFile);
   }
 
   return (
@@ -112,6 +131,11 @@ function DrawerBody({ projectId }: { projectId: string }) {
             </IconButton>
           </div>
           <p className="path mt-3 text-muted">{openPath || "Рабочий файл не выбран"}</p>
+          {openFile && allow("project.edit") && (
+            <button type="button" className="mt-1 text-sm text-danger" onClick={() => setWorkingFile(project.id, null)}>
+              Убрать рабочий файл
+            </button>
+          )}
           {freshOpen(project) && (
             <p className="mt-1 text-sm text-peach">
               Открыто у {people.find((person) => person.id === freshOpen(project)?.userId)?.name ?? "коллеги"}
@@ -187,6 +211,24 @@ function DrawerBody({ projectId }: { projectId: string }) {
               <Trash2 className="size-5" />
             </IconButton>
             )}
+          </div>
+
+          <div className="mt-4">
+            <label className="block text-sm">
+              <span className="mb-1 block font-medium">Тип</span>
+              <select
+                className={fieldClass}
+                value={project.typeId}
+                disabled={!allow("project.edit")}
+                onChange={(event) => updateProject(project.id, { typeId: event.target.value })}
+              >
+                {types.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {typeLabel(item)}
+                  </option>
+                ))}
+              </select>
+            </label>
           </div>
 
           <div className="mt-4 grid gap-3 sm:grid-cols-2">
@@ -364,11 +406,7 @@ function DrawerBody({ projectId }: { projectId: string }) {
                       key={file}
                       type="button"
                       className="path mt-1 block text-left text-muted"
-                      onClick={() => {
-                        void openInApp(settings.appPaths[type.appId], filePath(vault, project, file)).then((result) => {
-                          pushToast(result.ok ? `Открыто в ${typeLabel(type)}` : result.error ?? "Не удалось открыть");
-                        });
-                      }}
+                      onClick={() => openWith(file)}
                     >
                       {filePath(vault, project, file)}
                     </button>

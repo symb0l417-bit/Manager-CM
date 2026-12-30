@@ -53,11 +53,16 @@ function ProgramPick({
   const shown = (items ?? [])
     .filter((item) => item.name.toLocaleLowerCase("ru").includes(query.trim().toLocaleLowerCase("ru")))
     .slice(0, 80);
-  const current = value.split(/[\\/]/).pop() || "Не выбрана";
   return (
     <div>
       <div className="flex items-center gap-2">
-        <span className="min-w-0 flex-1 truncate text-sm">{current}</span>
+        <input
+          className={`${fieldClass} min-w-0`}
+          value={value}
+          disabled={disabled}
+          placeholder="Путь к программе, если её нет в списке"
+          onChange={(event) => onPick(event.target.value)}
+        />
         <Button type="button" variant="soft" className="shrink-0" disabled={disabled} onClick={() => setOpen((value) => !value)}>
           {open ? "Закрыть" : "Выбрать"}
         </Button>
@@ -378,7 +383,7 @@ export function SettingsView() {
                     </select>
                   </div>
                   <ProgramPick value={programPath} onPick={setProgramPath} />
-                  <Button type="submit" className="shrink-0" disabled={!programPath}>Добавить</Button>
+                  <Button type="submit" className="shrink-0" disabled={!programName.trim()}>Добавить</Button>
                 </form>
               )}
             </div>

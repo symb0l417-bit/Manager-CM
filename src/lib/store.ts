@@ -4,6 +4,7 @@ import {
   APP_META,
   STORAGE_TYPE_ID,
   applyPattern,
+  appIdForFile,
   assigneeToken,
   canSeeVault,
   canSeeByGroups,
@@ -227,7 +228,7 @@ export type StudioState = Data & {
   }) => void;
   updateProject: (
     id: string,
-    patch: Partial<Pick<Project, "name" | "status" | "assigneeIds" | "tags" | "dueAt" | "groupIds">>,
+    patch: Partial<Pick<Project, "name" | "status" | "assigneeIds" | "tags" | "dueAt" | "groupIds" | "typeId">>,
   ) => void;
   patchProjects: (ids: string[], patch: Partial<Pick<Project, "status" | "assigneeIds">>) => void;
   setCover: (id: string, cover: string | null, source: Project["coverSource"], quiet?: boolean) => void;
@@ -823,6 +824,12 @@ export const useStudio = create<StudioState>()(
         }
         if (patch.name && patch.name.trim() && patch.name.trim() !== project.name) {
           texts.push(`Название: ${patch.name.trim()}`);
+        }
+        if (patch.typeId && patch.typeId !== project.typeId) {
+          const nextType = state.types.find((item) => item.id === patch.typeId);
+          if (!nextType) return;
+          const prevType = state.types.find((item) => item.id === project.typeId);
+          texts.push(`Тип: ${prevType?.name ?? "—"} → ${nextType.name}`);
         }
         set((current) => ({
           projects: current.projects.map((item) =>
@@ -1479,9 +1486,7 @@ export const useStudio = create<StudioState>()(
           }
           const extensions = workExtensions(state.settings);
           const main = folder.workingFile === undefined ? detectWorkingFile(folder.files, extensions) : folder.workingFile || null;
-          const matched = (Object.keys(APP_META) as (keyof typeof APP_META)[]).find((id) =>
-            (main ?? "").toLowerCase().endsWith(APP_META[id].ext),
-          );
+          const matched = main ? appIdForFile(main) : undefined;
           if (!matched && !folder.typeId && !types.some((item) => item.id === STORAGE_TYPE_ID)) {
             types.push(storageType(state.settings.folderPattern));
           }
@@ -1597,15 +1602,10 @@ export const useStudio = create<StudioState>()(
             projects: state.projects.map((project) => {
               if (project.id !== id) return project;
               const nextFile = file;
-              const lower = (nextFile ?? "").toLowerCase();
-              const appId = (Object.keys(APP_META) as (keyof typeof APP_META)[]).find((key) =>
-                lower.endsWith(APP_META[key].ext),
-              );
-              const typeId = !nextFile
-                ? STORAGE_TYPE_ID
-                : appId
-                  ? types.find((item) => item.appId === appId && item.id !== STORAGE_TYPE_ID)?.id ?? project.typeId
-                  : project.typeId;
+              const appId = nextFile ? appIdForFile(nextFile) : undefined;
+              const typeId = appId
+                ? types.find((item) => item.appId === appId && item.id !== STORAGE_TYPE_ID)?.id ?? project.typeId
+                : project.typeId;
               const changed = (project.workingFile ?? null) !== (nextFile ?? null);
               const label = nextFile ? nextFile.split(/[\\/]/).pop() || nextFile : "";
               return {
@@ -1619,7 +1619,7 @@ export const useStudio = create<StudioState>()(
             modal: null,
           };
         });
-        get().pushToast(file ? "Рабочий файл выбран" : "Файл перенесён в «Хранилище»");
+        get().pushToast(file ? "Рабочий файл выбран" : "Рабочий файл снят");
       },
 
       markOpen: (id) => {

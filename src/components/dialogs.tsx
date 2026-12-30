@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type DragEvent, type PointerEvent, type Re
 import { Aperture, Crop, FileImage, Film, Image as ImageIcon, Monitor, Type, Upload } from "lucide-react";
 import {
   APP_META,
+  appIdForFile,
   applyPattern,
   assigneeToken,
   canSeeVault,
@@ -1084,7 +1085,7 @@ function prettyFolder(name: string) {
 }
 
 function guessTypeId(file: string | null, types: ProjectType[]) {
-  const matched = (Object.keys(APP_META) as (keyof typeof APP_META)[]).find((id) => (file ?? "").toLowerCase().endsWith(APP_META[id].ext));
+  const matched = appIdForFile(file ?? "");
   return (matched ? types.find((item) => item.appId === matched)?.id : "") || types.find((item) => item.id === STORAGE_TYPE_ID)?.id || types[0]?.id || "";
 }
 
@@ -1445,6 +1446,11 @@ function WorkingFileForm({ projectId }: { projectId: string }) {
   const parent = cwd.split(/[\\/]/).filter(Boolean).slice(0, -1).join("\\");
   return (
     <ModalFrame title="Рабочий файл" subtitle={project.name} onClose={() => setModal(null)}>
+      {project.workingFile && (
+        <button type="button" className="mb-3 text-sm text-danger" onClick={() => setWorkingFile(project.id, null)}>
+          Убрать рабочий файл
+        </button>
+      )}
       <div className="grid max-h-96 gap-1 overflow-y-auto">
         {cwd && (
           <button type="button" className="rounded-2xl bg-surface-2 px-3 py-2 text-left" onClick={() => setCwd(parent)}>

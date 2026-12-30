@@ -377,6 +377,18 @@ export function normalizeExt(ext: string) {
   return clean.startsWith(".") ? clean : `.${clean}`;
 }
 
+export function programExtensions(id: keyof typeof APP_META) {
+  const extra: Partial<Record<keyof typeof APP_META, string[]>> = { photoshop: [".psb"] };
+  return [normalizeExt(APP_META[id].ext), ...(extra[id] ?? []).map(normalizeExt)].filter(Boolean);
+}
+
+export function appIdForFile(file: string) {
+  const lower = file.toLowerCase();
+  return (Object.keys(APP_META) as (keyof typeof APP_META)[]).find((id) =>
+    programExtensions(id).some((ext) => lower.endsWith(ext)),
+  );
+}
+
 export function workExtensions(settings: {
   appEnabled?: Record<string, boolean>;
   extraPrograms?: { id: string; ext: string }[];
@@ -386,8 +398,9 @@ export function workExtensions(settings: {
   const listed: string[] = [];
   for (const id of Object.keys(APP_META) as (keyof typeof APP_META)[]) {
     if (!enabled(id)) continue;
-    const ext = normalizeExt(APP_META[id].ext);
-    if (ext && !listed.includes(ext)) listed.push(ext);
+    for (const ext of programExtensions(id)) {
+      if (ext && !listed.includes(ext)) listed.push(ext);
+    }
   }
   for (const program of settings.extraPrograms ?? []) {
     if (!enabled(program.id)) continue;
@@ -412,7 +425,9 @@ export function programForFile(
 ) {
   const lower = file.toLowerCase();
   const programs = [
-    ...Object.entries(APP_META).map(([id, meta]) => ({ id, label: meta.label, ext: normalizeExt(meta.ext) })),
+    ...Object.entries(APP_META).flatMap(([id, meta]) =>
+      programExtensions(id as keyof typeof APP_META).map((ext) => ({ id, label: meta.label, ext })),
+    ),
     ...(settings.extraPrograms ?? []).map((program) => ({
       id: program.id,
       label: program.name,
@@ -421,6 +436,10 @@ export function programForFile(
   ].filter((program) => settings.appEnabled?.[program.id] !== false && program.ext);
   for (const ext of workExtensions(settings)) {
     if (!lower.endsWith(ext)) continue;
+    const custom = (settings.extraPrograms ?? []).find(
+      (program) => settings.appEnabled?.[program.id] !== false && normalizeExt(program.ext) === ext,
+    );
+    if (custom) return { id: custom.id, label: custom.name, ext };
     const program = programs.find((item) => item.ext === ext);
     if (program) return program;
   }
